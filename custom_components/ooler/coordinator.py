@@ -386,34 +386,25 @@ class OolerCoordinator:
                 self._forced_reconnect_counts.get(trigger, 0) + 1
             )
         elif event.type is ConnectionEventType.SETPOINT_OVERRIDE_FIXED:
-            # The library runs this fix after *any* completed deep clean, not
-            # only on a confirmed override, so this event -- and the info log
-            # and fix_attempts below -- can report a "fix" the device never
-            # needed (e.g. fixed firmware, or a unit without the bug). Harmless,
-            # but the counter tracks completed deep cleans, not confirmed
-            # corrections. See CLAUDE.md "Setpoint-override firmware bug".
+            # Sent only after the device was seen replacing the setpoint while
+            # off. See CLAUDE.md "Setpoint-override firmware bug".
             assert event.detail is not None
             detail = event.detail
             attempt = detail["attempt"]
             self._setpoint_override_fix_attempts += 1
             restored = detail["restored"]
-            if restored is None:
-                # The device restored its own stored setpoint; never say "None".
-                restored_phrase = "kept the device's own stored setpoint"
-            else:
-                restored_phrase = f"restored your setpoint of {restored}°"
             escalation = (
                 "" if attempt == 1 else f" (attempt {attempt} of the same incident)"
             )
             _LOGGER.info(
                 "Ooler %s: device overrode the setpoint (%s° -> %s°) after "
-                "powering off; corrected it automatically and %s%s. A brief "
+                "powering off; restored your setpoint of %s°%s. A brief "
                 "pump run and a temporary setpoint change in the device's "
                 "history are from this, not from you.",
                 self.address,
                 detail["overrode"],
                 detail["overrode_with"],
-                restored_phrase,
+                restored,
                 escalation,
             )
             self._last_setpoint_override_fixed = {
@@ -474,15 +465,13 @@ class OolerCoordinator:
                 },
             )
         elif event.type is ConnectionEventType.CLEAN_ASSERTED_WHILE_OFF:
-            # The device reported a clean running while powered off — seen once,
-            # latched for ~9 hours, cause unknown. Neither deep_clean nor
-            # uv_clean is set from it, so nothing user-visible records that it
-            # happened; this counter is the durable trace, and it rides along in
-            # a diagnostics download when someone reports the device acting odd.
+            # A UV cycle that the power-off froze; it resumes at power-on.
+            # Neither deep_clean nor uv_clean is set from it, so this counter is
+            # the only trace, and it rides along in a diagnostics download.
             #
             # Counted, not accumulated: the library fires this on every poll for
-            # as long as the condition holds (~108 times over that 9 hours). It
-            # logs its own warning once per occurrence, then debug while it lasts.
+            # as long as the condition holds, which can be hours. It logs its own
+            # warning once per occurrence, then debug while it lasts.
             assert event.detail is not None
             self._clean_asserted_while_off_count += 1
             self._last_clean_asserted_while_off = {

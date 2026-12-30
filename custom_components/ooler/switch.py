@@ -57,8 +57,15 @@ class OolerDeepCleanSwitch(OolerEntity, SwitchEntity):
         Tracks deep_clean, not the raw CLEAN characteristic: the device also
         asserts that bit for its own hourly UV water-treatment cycle, which
         nobody can start or stop.
+
+        None (unknown) when the bit was already on at 75F as we connected, or
+        a start or cancel failed: the device does not say which cycle it is.
+        The library settles it when the bit clears or outlasts a UV cycle.
         """
-        return self.coordinator.client.state.deep_clean
+        state = self.coordinator.client.state
+        if state.deep_clean_uncertain:
+            return None
+        return state.deep_clean
 
     @override
     async def async_turn_on(self, **kwargs: Any) -> None:
@@ -78,6 +85,18 @@ class OolerDeepCleanSwitch(OolerEntity, SwitchEntity):
                 translation_domain=DOMAIN,
                 translation_key="set_deep_clean_while_off",
             ) from err
+
+    @override
+    async def async_toggle(self, **kwargs: Any) -> None:
+        """
+        Toggle the deep clean, cancelling if it is unknown whether one runs.
+
+        The default treats unknown as off and would start a 45 minute clean.
+        """
+        if self.coordinator.client.state.deep_clean:
+            await self.async_turn_off(**kwargs)
+        else:
+            await self.async_turn_on(**kwargs)
 
 
 class OolerSleepScheduleSwitch(OolerEntity, SwitchEntity):

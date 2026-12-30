@@ -52,6 +52,7 @@ def make_mock_state() -> MagicMock:
     state.temperature_unit = "F"
     state.water_level = 80
     state.deep_clean = False
+    state.deep_clean_uncertain = False
     state.uv_clean = False
     state.connected = True
     return state

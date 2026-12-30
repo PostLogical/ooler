@@ -107,21 +107,22 @@ The Ooler app does not read schedule state from the device; it assumes it is the
 
 ## Deep clean vs. UV clean
 
-The device's `CLEAN` characteristic carries **two** states, and library >=1.1.0b12 splits them:
+The device's `CLEAN` characteristic carries **two** states, which the library splits (rules below are as of 1.1.0b16):
 
-- `state.deep_clean` — the ~45 minute cycle a person starts (`set_deep_clean(True)`, or the vendor app). It forces `SET_TEMP` to 75F, ends by powering the unit off, and is the one that arms the setpoint-override bug. The library derives it from characteristic state, not from provenance, so an app-started clean is recognised on the first poll after reconnect.
+- `state.deep_clean` — the ~45 minute cycle a person starts (`set_deep_clean(True)`, or the vendor app). It forces `SET_TEMP` to 75F, ends by powering the unit off, and is the one that arms the setpoint-override bug. Only a client can start one and the device takes one connection, so a bit that comes on while we are connected is the UV cycle unless we started a clean.
+- `state.deep_clean_uncertain` — `deep_clean` is true but it may be the UV cycle: the bit was already on at 75F at a connection's first poll, or a start or cancel failed. It settles when the bit clears, the unit powers off, or the bit has been on for 10 minutes on one connection (then a certain deep clean). The label is deliberately not carried across reconnects.
 - `state.uv_clean` — a cycle the device runs by itself: ~3-5 minutes once per hour of runtime, only while powered, with no client involvement and no way to start or stop it. **There is no setter and there will not be one.** The *name* is an inference: the Ooler manual describes an automatic "integrated water treatment system, which includes a UV light", which fits. What the unit physically does during the window is **not established** — do not write user-facing copy that claims it (e.g. that cooling pauses). The timing, the power gate and the absence of a forced setpoint are measured; the identification is not.
 
-Both read false when `CLEAN` is asserted on a **powered-off** unit (observed once, latched ~9 hours, cause unknown). That case emits `CLEAN_ASSERTED_WHILE_OFF` on every poll while it holds, which the coordinator **counts** (never accumulates) under the `clean_asserted_while_off` diagnostics key — the only durable trace, since neither state field records it.
+Both read false when `CLEAN` is asserted on a **powered-off** unit. That is a UV cycle frozen by the power-off; it resumes at power-on. It emits `CLEAN_ASSERTED_WHILE_OFF` on every poll while it holds, which the coordinator **counts** (never accumulates) under the `clean_asserted_while_off` diagnostics key — the only durable trace, since neither state field records it.
 
 Integration notes:
 
-- The Deep Clean switch binds to `deep_clean` / `set_deep_clean`. Before this split it tracked the raw bit and flicked on for one poll every hour.
+- The Deep Clean switch binds to `deep_clean` / `set_deep_clean`, and reads unknown while `deep_clean_uncertain` is true. HA's default toggle treats unknown as off and would start a clean, so `async_toggle` is overridden to cancel instead.
 - Its `unique_id` is still `{address}_cleaning_binary_sensor`. Do not change it — that would orphan every existing entity.
 - `uv_clean` is deliberately **not** exposed as an entity. It is not actionable, not controllable, and an hourly-toggling entity is noise; it lives in the state object and diagnostics only. The README explains the cycle to users instead.
 - `set_deep_clean(False)` on a powered-off unit raises `DeviceOffError` → `ServiceValidationError` (`set_deep_clean_while_off`), same pattern as `set_temperature` / `set_mode`.
 - The `ooler.clean_service` service id is unchanged even though it now says "deep clean" — renaming it would silently break users' automations at runtime.
-- A UV cycle misread as a deep clean (only possible when the user's setpoint is already 75) cannot trigger the setpoint-override auto-fix: completion is keyed on a power-off while `deep_clean` is true, and a misread clears while the unit is still powered.
+- Do not infer clean state in the integration, e.g. by remembering that HA started a clean across a reconnect. Unknown is the correct answer there.
 
 Full evidence for the split: `notes/ooler_clean_flag_20260905/`. Integration-side design decisions: `notes/clean_split_integration_reply.md`.
 
@@ -129,10 +130,11 @@ Full evidence for the split: `notes/ooler_clean_flag_20260905/`. Integration-sid
 
 Some Ooler units have a firmware fault: after a **deep clean cycle runs to completion**, the device discards the user's setpoint and reverts to an older stored value shortly after it next powers off. The library detects and corrects this, surfacing it through connection events.
 
-### Library behavior — and an important caveat
+### Library behavior
 
-- After a completed deep clean the library applies a **0-second clean auto-fix** (power on → clean → re-write setpoint → power off) and emits `SETPOINT_OVERRIDE_FIXED`; if the correction can't be applied it emits `SETPOINT_OVERRIDE_UNFIXABLE`.
-- **The auto-fix is unconditional.** It runs after *every* completed deep clean, not only when a genuine setpoint divergence is observed. So `SETPOINT_OVERRIDE_FIXED` fires — and the coordinator logs "corrected it automatically" and increments `fix_attempts` — even when the device did not actually need fixing. On firmware that fixes this bug, or on units that never exhibited it, the auto-fix still runs and still logs a correction that was really a no-op. Mostly harmless (a brief pump run and a transient setpoint blip in the device's history, both called out in the log message), but the "fixed" log line and the `fix_attempts` diagnostic count **completed deep cleans, not confirmed corrections.**
+- When the device changes the setpoint within 2 minutes of an ordinary power-off, the library runs a **0-second clean auto-fix** (power on → clean → re-write setpoint → power off) and emits `SETPOINT_OVERRIDE_FIXED`; if it keeps happening after three attempts it emits `SETPOINT_OVERRIDE_UNFIXABLE`.
+- It restores the setpoint the unit was running at when it powered off, so `restored` always equals `overrode`.
+- A power-off that ends a deep clean, or closely follows a cancel, is not watched: the setpoint moving off the forced 75F is expected there. The device overrides on every power-off, so a later one catches it. `fix_attempts` therefore counts observed overrides, not completed deep cleans.
 
 ### Integration behavior
 
@@ -142,7 +144,7 @@ Some Ooler units have a firmware fault: after a **deep clean cycle runs to compl
 
 ## Testing
 
-- 262 tests, 100% coverage required (`pyproject.toml` fail-under=100)
+- 267 tests, 100% coverage required (`pyproject.toml` fail-under=100)
 - Tests use `MagicMock`/`AsyncMock` for the library client
 - `make_mock_hass()` closes coroutines passed to `async_create_task` to prevent unawaited coroutine warnings
 - Run: `pytest tests/ --cov=custom_components/ooler --cov-report=term-missing`

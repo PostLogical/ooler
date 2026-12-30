@@ -90,6 +90,28 @@ class TestOolerDeepCleanSwitch:
         entity.coordinator.client.state.uv_clean = True
         assert entity.is_on is False
 
+    def test_is_on_unknown_while_uncertain(self) -> None:
+        """Test an unidentified clean reads unknown rather than on."""
+        entity = self._make_entity()
+        entity.coordinator.client.state.deep_clean = True
+        entity.coordinator.client.state.deep_clean_uncertain = True
+        assert entity.is_on is None
+
+    @pytest.mark.parametrize(
+        ("deep_clean", "uncertain", "starts"),
+        [(False, False, True), (True, False, False), (True, True, False)],
+        ids=["off", "on", "unknown"],
+    )
+    async def test_toggle(
+        self, deep_clean: bool, uncertain: bool, starts: bool
+    ) -> None:
+        """Test toggle starts a clean only from off, never from unknown."""
+        entity = self._make_entity()
+        entity.coordinator.client.state.deep_clean = deep_clean
+        entity.coordinator.client.state.deep_clean_uncertain = uncertain
+        await entity.async_toggle()
+        entity.coordinator.client.set_deep_clean.assert_called_once_with(starts)
+
     def test_available(self) -> None:
         """Test availability."""
         entity = self._make_entity(connected=True)

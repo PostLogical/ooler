@@ -44,6 +44,7 @@ async def async_get_config_entry_diagnostics(
             "temperature_unit": state.temperature_unit,
             "water_level": state.water_level,
             "deep_clean": state.deep_clean,
+            "deep_clean_uncertain": state.deep_clean_uncertain,
             "uv_clean": state.uv_clean,
         },
         "sleep_schedule": schedule_data,

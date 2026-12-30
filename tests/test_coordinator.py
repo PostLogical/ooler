@@ -1468,39 +1468,6 @@ async def test_connection_event_setpoint_override_fixed(
     )
 
 
-async def test_connection_event_setpoint_override_fixed_restored_none(
-    hass: HomeAssistant,
-    caplog: pytest.LogCaptureFixture,
-) -> None:
-    """Test restored=None is worded as keeping the device's stored setpoint."""
-    client = make_mock_client()
-    entry = make_mock_entry()
-
-    with patch(
-        "custom_components.ooler.coordinator.OolerBLEDevice", return_value=client
-    ):
-        coordinator = OolerCoordinator(hass, entry)
-
-    with caplog.at_level(logging.INFO):
-        coordinator._async_on_connection_event(
-            ConnectionEvent(
-                type=ConnectionEventType.SETPOINT_OVERRIDE_FIXED,
-                timestamp=0.0,
-                detail={
-                    "overrode": 62,
-                    "overrode_with": 75,
-                    "restored": None,
-                    "attempt": 1,
-                },
-            )
-        )
-
-    assert coordinator.setpoint_override_diagnostics["last_fixed"]["restored"] is None
-    # Never "restored to None"; must describe keeping the device's own value.
-    assert "None" not in caplog.text
-    assert "stored setpoint" in caplog.text
-
-
 async def test_connection_event_setpoint_override_fixed_escalation(
     hass: HomeAssistant,
 ) -> None:

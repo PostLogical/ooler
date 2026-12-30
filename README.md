@@ -60,7 +60,9 @@ The Ooler reports cleaning over a single Bluetooth flag, but it sets that flag f
 
 **A short cycle the unit runs by itself**, for 3-5 minutes about once per hour of runtime, and only while the unit is powered. Nothing starts it and nothing can stop it — not the app, not Home Assistant. The Ooler manual describes an "integrated water treatment system, which includes a UV light" that runs automatically, so this is very likely that; we have not confirmed it, and what the unit is physically doing during those minutes is not something the Bluetooth interface tells us.
 
-The Deep clean switch tracks **only** the deep clean, so it will not flicker on every hour. If you used this integration before 2026.9.0b3, the switch turned itself on for one poll every hour; that was this second cycle being reported as a deep clean, and it is fixed.
+The Deep clean switch tracks **only** the deep clean, so it does not turn on for the hourly cycle. Before 2026.9.0b5 it still did if your setpoint was 75F.
+
+It can show **unknown** for a while. If a cycle is already running at 75F when Home Assistant connects, for example after a restart or after you used the app, the Ooler does not say which one it is. It settles when the cycle ends, or after about 10-15 minutes if it is a deep clean. You can still cancel a deep clean while it shows unknown.
 
 ### Sleep schedules
 
