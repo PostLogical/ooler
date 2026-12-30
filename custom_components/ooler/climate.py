@@ -76,9 +76,12 @@ class Ooler(OolerEntity, ClimateEntity):
         self._operation_list: list[HVACMode] = [HVACMode.OFF, HVACMode.AUTO]
         self._fan_modes: list[str] = ["Silent", "Regular", "Boost"]
 
+    # Home Assistant 2026.11 renamed these three with a native_ prefix and stops
+    # reading the old names in 2027.11. Providing both keeps older versions
+    # working without a deprecation warning on newer ones. The old names below
+    # can go once the minimum supported version is 2026.11.
     @property
-    @override
-    def temperature_unit(self) -> str:
+    def native_temperature_unit(self) -> str:
         """Return temperature unit based on device setting."""
         if self.coordinator.client.state.temperature_unit == "C":
             return UnitOfTemperature.CELSIUS
@@ -101,16 +104,32 @@ class Ooler(OolerEntity, ClimateEntity):
         return DEFAULT_MAX_TEMP_F
 
     @property
-    @override
-    def target_temperature(self) -> int | None:
+    def native_target_temperature(self) -> int | None:
         """Return the temperature we try to reach."""
         return self.coordinator.client.state.set_temperature
 
     @property
-    @override
-    def current_temperature(self) -> float | None:
+    def native_current_temperature(self) -> float | None:
         """Return the current temperature."""
         return self.coordinator.client.state.actual_temperature
+
+    @property
+    @override
+    def temperature_unit(self) -> str:
+        """Return the temperature unit, for Home Assistant before 2026.11."""
+        return self.native_temperature_unit
+
+    @property
+    @override
+    def target_temperature(self) -> int | None:
+        """Return the target temperature, for Home Assistant before 2026.11."""
+        return self.native_target_temperature
+
+    @property
+    @override
+    def current_temperature(self) -> float | None:
+        """Return the current temperature, for Home Assistant before 2026.11."""
+        return self.native_current_temperature
 
     @property
     @override
@@ -145,8 +164,8 @@ class Ooler(OolerEntity, ClimateEntity):
         hvacmode = self.hvac_mode
         if hvacmode == HVACMode.OFF:
             return HVACAction.OFF
-        settemp = self.target_temperature
-        currenttemp = self.current_temperature
+        settemp = self.native_target_temperature
+        currenttemp = self.native_current_temperature
         if currenttemp is not None and settemp is not None:
             if currenttemp > settemp:
                 return HVACAction.COOLING
@@ -231,7 +250,7 @@ class Ooler(OolerEntity, ClimateEntity):
         temp = kwargs.get(ATTR_TEMPERATURE)
         if temp is None:
             raise ValueError("No target temperature provided.")
-        if temp == self.target_temperature:
+        if temp == self.native_target_temperature:
             return
         await self.coordinator.async_ensure_connected()
         try:

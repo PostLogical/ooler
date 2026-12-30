@@ -95,6 +95,16 @@ class TestOolerClimate:
         entity.coordinator.client.state.temperature_unit = "C"
         assert entity.temperature_unit == UnitOfTemperature.CELSIUS
 
+    @pytest.mark.parametrize("unit", ["F", "C"])
+    def test_native_and_old_names_agree(self, unit: str) -> None:
+        """Test both sets of names exist, for HA before and after 2026.11."""
+        entity = self._make_entity()
+        entity.coordinator.client.state.temperature_unit = unit
+        for name in ("temperature_unit", "target_temperature", "current_temperature"):
+            assert name in Ooler.__dict__
+            assert f"native_{name}" in Ooler.__dict__
+            assert getattr(entity, name) == getattr(entity, f"native_{name}")
+
     def test_min_max_temp_fahrenheit(self) -> None:
         """Test min/max temp in Fahrenheit."""
         entity = self._make_entity()
