@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import importlib.util
 from unittest.mock import MagicMock, patch
 
 import pytest
@@ -11,6 +12,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import ServiceValidationError
 from ooler_ble_client import DeviceOffError
 
+from custom_components.ooler import climate
 from custom_components.ooler.climate import Ooler, async_setup_entry
 from custom_components.ooler.coordinator import OolerCoordinator
 
@@ -104,6 +106,26 @@ class TestOolerClimate:
             assert name in Ooler.__dict__
             assert f"native_{name}" in Ooler.__dict__
             assert getattr(entity, name) == getattr(entity, f"native_{name}")
+
+    async def test_home_assistant_accepts_names(
+        self, hass: HomeAssistant, caplog: pytest.LogCaptureFixture
+    ) -> None:
+        """Test Home Assistant reads the temperatures without deprecation warnings."""
+        # HA checks for deprecated names once, as the class is defined, so load a
+        # second copy of the module while caplog is listening.
+        spec = importlib.util.spec_from_file_location(
+            "custom_components.ooler.climate_copy", climate.__file__
+        )
+        assert spec is not None
+        assert spec.loader is not None
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+
+        entity = module.Ooler(make_coordinator_with_client(make_mock_client()))
+        entity.hass = hass
+        assert entity.state_attributes["temperature"] is not None
+        assert entity.state_attributes["current_temperature"] is not None
+        assert "deprecated" not in caplog.text
 
     def test_min_max_temp_fahrenheit(self) -> None:
         """Test min/max temp in Fahrenheit."""

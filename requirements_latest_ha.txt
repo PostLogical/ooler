@@ -1,0 +1,4 @@
+# Second CI test run, on a recent Home Assistant (needs Python 3.14).
+# ooler_ble_client is installed from the version pinned in manifest.json.
+pytest-cov==7.1.0
+pytest-homeassistant[bluetooth]==2026.12.4

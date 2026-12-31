@@ -44,3 +44,26 @@ jobs:
 
       - name: Run tests
         run: python3 -m pytest tests/ --cov=custom_components/ooler --cov-report=term-missing -W error::RuntimeWarning
+
+  pytest-latest-ha:
+    name: "Tests (latest HA)"
+    runs-on: "ubuntu-latest"
+    steps:
+      - name: Checkout the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Python
+        uses: actions/setup-python@5fda3b95a4ea91299a34e894583c3862153e4b97 # v7.0.0
+        with:
+          python-version: "3.14"
+          cache: "pip"
+          cache-dependency-path: "requirements_latest_ha.txt"
+
+      - name: Install requirements
+        run: |
+          python3 -m pip install -r requirements_latest_ha.txt \
+            $(python3 -c "import json; print(*json.load(open('custom_components/ooler/manifest.json'))['requirements'])")
+
+      # respx must load after Home Assistant; see the pytest-homeassistant README.
+      - name: Run tests
+        run: python3 -m pytest tests/ -p no:respx --cov=custom_components/ooler --cov-report=term-missing -W error::RuntimeWarning

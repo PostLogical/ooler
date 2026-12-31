@@ -144,10 +144,11 @@ Some Ooler units have a firmware fault: after a **deep clean cycle runs to compl
 
 ## Testing
 
-- 267 tests, 100% coverage required (`pyproject.toml` fail-under=100)
+- 268 tests, 100% coverage required (`pyproject.toml` fail-under=100)
 - Tests use `MagicMock`/`AsyncMock` for the library client
 - `make_mock_hass()` closes coroutines passed to `async_create_task` to prevent unawaited coroutine warnings
 - Run: `pytest tests/ --cov=custom_components/ooler --cov-report=term-missing`
+- CI runs the tests twice: `Tests` on HA 2026.2.3 / Python 3.13 (`requirements.txt`, the oldest version supported in `hacs.json`), and `Tests (latest HA)` on Python 3.14 (`requirements_latest_ha.txt`, using `pytest-homeassistant`). Tests must pass on both. Never install both test packages in one environment.
 
 ## Known gotchas
 

@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from unittest.mock import MagicMock
 
+from homeassistant.helpers.device_registry import DeviceInfo
+
 from custom_components.ooler.coordinator import OolerCoordinator
 from custom_components.ooler.entity import OolerEntity
 
@@ -33,9 +35,9 @@ class TestOolerEntity:
         """Test device_info contains correct data."""
         coordinator = make_coordinator()
         entity = OolerEntity(coordinator)
-        info = entity.device_info
-        assert info is not None
-        assert ("bluetooth", OOLER_ADDRESS) in info["connections"]
+        assert entity.device_info == DeviceInfo(
+            name=OOLER_NAME, connections={("bluetooth", OOLER_ADDRESS)}
+        )
 
     def test_available_connected(self) -> None:
         """Test available when connected."""
