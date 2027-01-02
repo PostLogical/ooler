@@ -12,8 +12,9 @@ clean_service:
 get_schedule:
   name: Get schedule
   description: >-
-    Return the current device schedule in the same format accepted by
-    set_schedule, so you can inspect it or use it as a template.
+    Return one Ooler's current schedule in the same format accepted by
+    set_schedule, so you can inspect it or use it as a template. Target exactly
+    one Ooler.
   target:
     entity:
       integration: ooler
@@ -81,7 +82,8 @@ set_schedule:
         0=Monday through 6=Sunday), "bedtime", "off_time", and either
         "temperature" (single value) or "temps" (list of {time, temperature}
         for mid-night changes). Optional "warm_wake" with "temperature" and
-        "duration".
+        "duration". Temperatures are in Fahrenheit: 54-116, or 45 for LO or
+        120 for HI.
       required: true
       selector:
         object:

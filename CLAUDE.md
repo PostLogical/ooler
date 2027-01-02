@@ -13,7 +13,7 @@ This is a Home Assistant custom component (`custom_components/ooler/`) that cont
 - `sensor.py` — Two sensors: Water level (%) and Schedule Tonight (tonight's sleep schedule summary with detailed attributes).
 - `select.py` — Saved Schedule select entity. Lets users pick from named saved schedules to load onto the device.
 - `switch.py` — Three switches: Deep Clean (start/cancel a deep clean), Sleep Schedule (toggle active schedule on/off with caching), and Bluetooth Connection (enable/disable auto-connect).
-- `services.py` — Service handlers: `get_schedule`, `set_schedule`, `save_schedule`, `load_schedule`, `delete_schedule`, `clean_service`. Supports both device_id and entity_id targeting.
+- `services.py` — Service handlers: `get_schedule`, `set_schedule`, `save_schedule`, `load_schedule`, `delete_schedule`. Targets (device, entity, area, floor, label) are resolved with HA's `async_extract_config_entry_ids`; write services apply to every targeted Ooler, `get_schedule` requires exactly one. `clean_service` is an entity service registered in `climate.py`.
 - `services.yaml` — Service definitions for the UI.
 - `config_flow.py` — Bluetooth discovery, GATT connection verification, reconfigure flow.
 - `diagnostics.py` — Diagnostics platform including connection health metrics (subscription mismatches, forced reconnects).
@@ -53,6 +53,10 @@ Three mechanisms ensure reconnection when `connection_enabled` is `True`:
 
 Auto-reconnect retries every 60 seconds while the device is unreachable, so `_async_connect` logs the first failure once at info (`_unavailable_logged`), logs later failures at debug, and logs once more when `_async_post_connect` runs after a successful connect. `async_ensure_connected` logs only at debug, because the `HomeAssistantError` it raises already reports the failure.
 
+### No BLEDevice yet
+
+The library cannot connect until it has been given a `BLEDevice`, and HA has none until a Bluetooth adapter has seen the Ooler (`_has_ble_device`). Until then `_schedule_connect()` does nothing beyond the log-once "unavailable" line, and `async_ensure_connected()` raises `device_not_seen`. An advertisement or the periodic check supplies the device.
+
 ### Connection deduplication
 
 - `_schedule_connect()` checks `_connect_task.done()` to prevent duplicate tasks.
@@ -63,6 +67,8 @@ Auto-reconnect retries every 60 seconds while the device is unreachable, so `_as
 - Set to `False` only by: the connection switch's `async_turn_off()` and `async_stop()` (teardown).
 - Set to `True` only by: the connection switch's `async_turn_on()` and coordinator `__init__`.
 - All reconnection paths check this flag before attempting to connect.
+- `_async_connect` reads it again after the stagger delay and after `client.connect()` returns, and drops the connection if it is now `False`. It reads the current value, not a snapshot, so off-then-on leaves the connection up. In-flight connects are never cancelled.
+- `async_ensure_connected()` raises `connection_disabled` while it is `False`: the switch is authoritative, and no service or entity action reconnects behind it.
 - Accidental disconnects leave the flag `True`, so auto-reconnect handles them.
 
 ### Stagger delay
@@ -71,7 +77,7 @@ Reconnect delay is deterministic per device (derived from MAC address hash, 0.5-
 
 ### Unload ordering
 
-`async_stop()` sets `connection_enabled = False` before calling `client.stop()`. This prevents the disconnect callback from scheduling a reconnect on the old coordinator during integration reload.
+`async_stop()` sets `connection_enabled = False` before calling `client.stop()`. This prevents the disconnect callback from scheduling a reconnect on the old coordinator during integration reload. The `EVENT_HOMEASSISTANT_STOP` handler (`_async_stop`) goes through `async_stop()` for the same reason: HA's Bluetooth manager is already shut down by then, so a reconnect could only fail, and the library's "already shutdown" backoff would hold up HA's shutdown for about 40 seconds.
 
 `async_unload_entry()` calls `async_stop()` before `async_unload_platforms()` to give the BLE proxy time to tear down old GATT subscriptions before the new coordinator subscribes.
 
@@ -97,7 +103,8 @@ The device stores one active schedule as a flat list of `(minute_of_week, temp_f
 ### Integration behavior
 
 - Schedule is read once on connect (`_async_post_connect`) — not polled, since only one BLE client connects at a time.
-- Sleep Schedule switch: toggle caches the schedule on disable (`clear_sleep_schedule`), restores on enable (`set_sleep_schedule`).
+- Sleep Schedule switch: toggle caches the schedule on disable (`clear_sleep_schedule`), restores on enable (`set_sleep_schedule`). The cached schedule is also written to the store (`cached_schedule`), before the device is cleared, so a disabled schedule survives a restart. It never expires and is replaced by the next non-empty schedule to reach the device (a write from HA, or one found on connect). Schedules are compared by `nights` only — the Ooler app bumps `seq` every session without changing the schedule.
+- `set_schedule` rejects any temperature outside 54-116/45/120 before it reaches the library, which does no range check of its own: 0 is the wire format's OFF, 254 the warm-wake marker, 255 "unused". `load_schedule` and saved schedules are not re-validated.
 - Saved schedules are stored per-device in `homeassistant.helpers.storage.Store` and persist across restarts.
 - Clock is synced to HA timezone on connect and every 4 hours (`CLOCK_SYNC_INTERVAL`).
 
@@ -144,9 +151,10 @@ Some Ooler units have a firmware fault: after a **deep clean cycle runs to compl
 
 ## Testing
 
-- 268 tests, 100% coverage required (`pyproject.toml` fail-under=100)
+- 327 tests, 100% coverage required (`pyproject.toml` fail-under=100)
 - Tests use `MagicMock`/`AsyncMock` for the library client
 - `make_mock_hass()` closes coroutines passed to `async_create_task` to prevent unawaited coroutine warnings
+- `make_coordinator()` in `test_coordinator.py` mocks the store and defaults to a device that a Bluetooth adapter has already seen (`has_ble_device=True`)
 - Run: `pytest tests/ --cov=custom_components/ooler --cov-report=term-missing`
 - CI runs the tests twice: `Tests` on HA 2026.2.3 / Python 3.13 (`requirements.txt`, the oldest version supported in `hacs.json`), and `Tests (latest HA)` on Python 3.14 (`requirements_latest_ha.txt`, using `pytest-homeassistant`). Tests must pass on both. Never install both test packages in one environment.
 

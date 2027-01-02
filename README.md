@@ -84,7 +84,7 @@ You can manage schedules through services:
 
 Saved schedules persist across HA restarts. The device only holds one active schedule at a time; saved schedules are stored by the integration and loaded onto the device when selected.
 
-The **Schedule Tonight** sensor shows a glance view of tonight's program, with full details (temps list, warm wake settings) available as entity attributes. The **Sleep Schedule** switch toggles the active schedule on/off — disabling it caches the schedule so it can be re-enabled without recreating it.
+The **Schedule Tonight** sensor shows a glance view of tonight's program, with full details (temps list, warm wake settings) available as entity attributes. The **Sleep Schedule** switch toggles the active schedule on/off. Turning it off keeps the schedule, including across Home Assistant restarts, so it can be turned back on without recreating it. The kept schedule is replaced when a different schedule reaches the device — from a schedule action here or from the Ooler app.
 
 The device clock is synced to your Home Assistant timezone on connect and every 4 hours to keep schedule timing accurate.
 
@@ -187,7 +187,11 @@ data:
   name: "weekday"
 ```
 
-Schedule services target any Ooler entity (e.g., the climate entity). Device and area targeting also work through the HA UI. Days are numbered 0=Monday through 6=Sunday. Temperatures are in Fahrenheit (the device's internal format). Valid temperatures are 54-116F, plus the special values 45 (LO) and 120 (HI).
+Schedule services target any Ooler entity (e.g., the climate entity), device or area. Targeting more than one Ooler applies the action to each of them; if one fails, the others are still written and the error names the ones that failed. `ooler.get_schedule` returns one device's schedule, so it needs exactly one Ooler. Saved schedules are stored per Ooler, so a name must be saved on each one it is loaded onto.
+
+Days are numbered 0=Monday through 6=Sunday. Temperatures are in Fahrenheit (the device's internal format). Valid temperatures are 54-116F, plus the special values 45 (LO) and 120 (HI); anything else is rejected. Quote times in YAML (`"22:00"`).
+
+While an Ooler's Bluetooth Connection switch is off, actions for it are refused with an error instead of reconnecting.
 
 ### Data updates
 
@@ -227,7 +231,7 @@ If the BLE connection needs to be re-verified later, use the Reconfigure option 
 
 ### Known limitations
 
-- **One Bluetooth connection at a time.** The Ooler only supports a single BLE connection. If the Ooler app is connected, HA cannot connect (and vice versa). Use the Bluetooth Connection switch to disconnect from HA when you need the app.
+- **One Bluetooth connection at a time.** The Ooler only supports a single BLE connection. If the Ooler app is connected, HA cannot connect (and vice versa). Use the Bluetooth Connection switch to disconnect from HA when you need the app; HA will not reconnect, and refuses actions for that Ooler, until you turn it back on.
 - **ESP32 proxy connection slots.** Each Ooler uses 4 BLE notification slots. ESPHome proxies provide 12 slots (vs 9 for raw ESP-IDF). If you have multiple BLE devices on one proxy, you may run into slot limits.
 - **No Wi-Fi or cloud support.** The Ooler communicates only via Bluetooth. The device must be within BLE range of your HA server or an ESPHome Bluetooth proxy.
 - **Third-party climate cards may show a rejected temperature.** When the Ooler is off it refuses temperature changes and Home Assistant shows an error, but some custom cards — including the Mushroom climate card — keep displaying the value you tried to set until the page is reloaded. The temperature was **not** changed on the device, and Home Assistant's own thermostat control shows the correct value. This is a limitation of those cards, not of the integration; use the built-in **Thermostat** card, or a **Tile** card with the target-temperature feature, both of which resync correctly.
