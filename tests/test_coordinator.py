@@ -79,6 +79,9 @@ def make_coordinator(
     ):
         coordinator = OolerCoordinator(hass, entry)
     coordinator._has_ble_device = has_ble_device
+    coordinator._store = MagicMock()
+    coordinator._store.async_load = AsyncMock(return_value=None)
+    coordinator._store.async_save = AsyncMock()
     return coordinator, client
 
 
@@ -1815,3 +1818,95 @@ async def test_coordinator_post_connect_unreadable_schedule(
     assert coordinator._cached_sleep_schedule is None
     client.sync_clock.assert_called_once()
     listener.assert_called_once()
+
+
+# --- The switch's schedule survives a restart ---
+
+
+async def test_coordinator_disabled_schedule_survives_restart() -> None:
+    """Test a schedule switched off can be switched back on after a restart."""
+    coordinator, client = make_coordinator()
+    schedule = make_mock_schedule()
+    client.sleep_schedule = schedule
+
+    await coordinator.async_disable_sleep_schedule()
+
+    # Stored before the device was cleared.
+    coordinator._store.async_save.assert_called_once()
+    stored = coordinator._store.async_save.call_args.args[0]
+    client.clear_sleep_schedule.assert_called_once()
+
+    # Restart: a new coordinator, and the device now reports no schedule.
+    restarted, new_client = make_coordinator()
+    restarted._store.async_load = AsyncMock(return_value=stored)
+    await restarted.async_load_store()
+    new_client.read_sleep_schedule = AsyncMock(return_value=make_empty_schedule())
+    await restarted._async_post_connect()
+
+    assert restarted.cached_sleep_schedule is not None
+    assert restarted.cached_sleep_schedule.nights == schedule.nights
+
+    await restarted.async_enable_sleep_schedule()
+    new_client.set_sleep_schedule.assert_called_once_with(schedule.nights)
+
+
+async def test_coordinator_cached_schedule_replaced_by_new_device_schedule() -> None:
+    """Test a different schedule found on the device replaces the stored one."""
+    coordinator, client = make_coordinator()
+    coordinator._cached_sleep_schedule = make_mock_schedule()
+    pushed = OolerSleepSchedule(
+        nights=[
+            SleepScheduleNight(
+                day=3, temps=[(time(21, 0), 64)], off_time=time(5, 0), warm_wake=None
+            )
+        ],
+        seq=9,
+    )
+    client.read_sleep_schedule = AsyncMock(return_value=pushed)
+
+    await coordinator._async_post_connect()
+
+    assert coordinator.cached_sleep_schedule is pushed
+    stored = coordinator._store.async_save.call_args.args[0]
+    assert _deserialize_schedule(stored["cached_schedule"]).nights == pushed.nights
+
+
+async def test_coordinator_cached_schedule_ignores_sequence_counter() -> None:
+    """Test the app bumping the sequence counter alone is not a new schedule."""
+    coordinator, client = make_coordinator()
+    coordinator._cached_sleep_schedule = make_mock_schedule()
+    same_nights = make_mock_schedule()
+    same_nights.seq = 99
+    client.read_sleep_schedule = AsyncMock(return_value=same_nights)
+
+    await coordinator._async_post_connect()
+
+    coordinator._store.async_save.assert_not_called()
+
+
+async def test_coordinator_cached_schedule_kept_when_device_empty() -> None:
+    """Test an empty device leaves the stored schedule alone."""
+    coordinator, client = make_coordinator()
+    cached = make_mock_schedule()
+    coordinator._cached_sleep_schedule = cached
+    client.read_sleep_schedule = AsyncMock(return_value=make_empty_schedule())
+
+    await coordinator._async_post_connect()
+
+    assert coordinator.cached_sleep_schedule is cached
+    coordinator._store.async_save.assert_not_called()
+
+
+async def test_coordinator_load_store_without_cached_schedule() -> None:
+    """Test a store written by an older version loads with nothing cached."""
+    coordinator, _ = make_coordinator()
+    coordinator._store.async_load = AsyncMock(
+        return_value={
+            "schedules": {"weekday": _serialize_schedule(make_mock_schedule())}
+        }
+    )
+
+    await coordinator.async_load_store()
+
+    assert "weekday" in coordinator.saved_schedules
+    assert coordinator.cached_sleep_schedule is None

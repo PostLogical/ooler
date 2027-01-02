@@ -99,12 +99,6 @@
     },
     "set_deep_clean_while_off": {
       "message": "Turn the Ooler on before cancelling a deep clean — it ignores changes while it is powered off, and no clean can be running on a unit that is off."
-    },
-    "device_not_seen": {
-      "message": "Ooler {address} has not been seen by a Bluetooth adapter yet. Check that it is powered on and in range."
-    },
-    "connection_disabled": {
-      "message": "The Bluetooth Connection switch for this Ooler is off. Turn it on first."
     }
   },
   "issues": {

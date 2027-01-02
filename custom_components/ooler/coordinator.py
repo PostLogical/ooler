@@ -127,6 +127,9 @@ class OolerCoordinator:
         # the Ooler.
         self._has_ble_device: bool = False
         self._unit_synced: bool = False
+        # The schedule the Sleep Schedule switch turns back on. Kept in the
+        # store as well, so that a schedule switched off survives a restart. It
+        # is replaced by the next schedule to reach the device and never expires.
         self._cached_sleep_schedule: OolerSleepSchedule | None = None
         self._ha_unit: TemperatureUnit = (
             "C" if hass.config.units is METRIC_SYSTEM else "F"
@@ -358,8 +361,7 @@ class OolerCoordinator:
             self._unavailable_logged = False
         try:
             schedule = await self.client.read_sleep_schedule()
-            if schedule.nights:
-                self._cached_sleep_schedule = schedule
+            await self._async_set_cached_schedule(schedule)
             # Validate against device schedule if active, else cached schedule
             validate_against = (
                 schedule if schedule.nights else self._cached_sleep_schedule or schedule
@@ -622,6 +624,20 @@ class OolerCoordinator:
         """Return the cached sleep schedule for re-enabling."""
         return self._cached_sleep_schedule
 
+    async def _async_set_cached_schedule(
+        self, schedule: OolerSleepSchedule | None
+    ) -> None:
+        """Remember a schedule that is on the device, for the switch to restore."""
+        if schedule is None or not schedule.nights:
+            # An empty device is a schedule switched off, not a new schedule.
+            return
+        previous = self._cached_sleep_schedule
+        self._cached_sleep_schedule = schedule
+        # Compared by nights alone: the Ooler app bumps the device's sequence
+        # counter on every session without changing the schedule.
+        if previous is None or previous.nights != schedule.nights:
+            await self._async_save_store()
+
     async def async_enable_sleep_schedule(self) -> None:
         """Re-enable the cached sleep schedule on the device."""
         if self._cached_sleep_schedule is None:
@@ -636,8 +652,9 @@ class OolerCoordinator:
 
     async def async_disable_sleep_schedule(self) -> None:
         """Disable the sleep schedule on the device, caching it first."""
-        if self.sleep_schedule_active:
-            self._cached_sleep_schedule = self.client.sleep_schedule
+        # Stored before the device is cleared, so the only copy is never the
+        # one in memory.
+        await self._async_set_cached_schedule(self.client.sleep_schedule)
         await self.async_ensure_connected()
         await self.client.clear_sleep_schedule()
         # Identify saved name from cache so dropdown shows what will re-enable
@@ -652,7 +669,7 @@ class OolerCoordinator:
         """Write a sleep schedule to the device."""
         await self.async_ensure_connected()
         await self.client.set_sleep_schedule(nights)
-        self._cached_sleep_schedule = self.client.sleep_schedule
+        await self._async_set_cached_schedule(self.client.sleep_schedule)
         self._active_saved_name = None
         if self._cached_sleep_schedule is not None:
             self._validate_active_saved_name(self._cached_sleep_schedule)
@@ -705,6 +722,9 @@ class OolerCoordinator:
             return
         for name, schedule_data in data.get("schedules", {}).items():
             self._saved_schedules[name] = _deserialize_schedule(schedule_data)
+        # Absent from stores written before 2026.9.0b6.
+        if (cached := data.get("cached_schedule")) is not None:
+            self._cached_sleep_schedule = _deserialize_schedule(cached)
 
     async def _async_save_store(self) -> None:
         """Persist saved schedules to storage."""
@@ -712,7 +732,12 @@ class OolerCoordinator:
             "schedules": {
                 name: _serialize_schedule(schedule)
                 for name, schedule in self._saved_schedules.items()
-            }
+            },
+            "cached_schedule": (
+                _serialize_schedule(self._cached_sleep_schedule)
+                if self._cached_sleep_schedule is not None
+                else None
+            ),
         }
         await self._store.async_save(data)
 
@@ -754,7 +779,7 @@ class OolerCoordinator:
         schedule = self._saved_schedules[name]
         await self.async_ensure_connected()
         await self.client.set_sleep_schedule(schedule.nights)
-        self._cached_sleep_schedule = self.client.sleep_schedule
+        await self._async_set_cached_schedule(self.client.sleep_schedule)
         self._active_saved_name = name
         self._async_notify_listeners()
 
