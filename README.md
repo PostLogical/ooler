@@ -227,8 +227,6 @@ ESPHome Bluetooth proxies can occasionally drop BLE notification subscriptions w
 3. If your Ooler is not discovered, make sure it is powered on and not connected to the Ooler app (only one Bluetooth connection is allowed at a time). You may need to hold the power button for a few seconds to make it discoverable.
 4. Confirm the device and the integration will verify the connection.
 
-If the BLE connection needs to be re-verified later, use the Reconfigure option in the integration's settings (Settings -> Devices & Services -> Ooler -> Configure).
-
 ### Known limitations
 
 - **One Bluetooth connection at a time.** The Ooler only supports a single BLE connection. If the Ooler app is connected, HA cannot connect (and vice versa). Use the Bluetooth Connection switch to disconnect from HA when you need the app; HA will not reconnect, and refuses actions for that Ooler, until you turn it back on.

@@ -210,46 +210,6 @@ async def test_create_entry() -> None:
     )
 
 
-async def test_reconfigure_shows_form() -> None:
-    """Test reconfigure step shows the form."""
-    flow = OolerConfigFlow()
-    flow.hass = MagicMock()
-    flow.context = {"entry_id": "test_entry_id"}
-
-    mock_entry = MagicMock()
-    mock_entry.unique_id = OOLER_ADDRESS
-    flow.hass.config_entries.async_get_entry.return_value = mock_entry
-
-    result = await flow.async_step_reconfigure()
-
-    assert result["type"] is FlowResultType.FORM
-    assert result["step_id"] == "reconfigure"
-
-
-async def test_reconfigure_triggers_pairing() -> None:
-    """Test reconfigure with input triggers pairing verification."""
-    flow = OolerConfigFlow()
-    flow.hass = MagicMock()
-    flow.context = {"entry_id": "test_entry_id"}
-
-    mock_entry = MagicMock()
-    mock_entry.unique_id = OOLER_ADDRESS
-    flow.hass.config_entries.async_get_entry.return_value = mock_entry
-
-    service_info = make_service_info()
-    with (
-        patch(
-            "custom_components.ooler.config_flow.async_last_service_info",
-            return_value=service_info,
-        ),
-        patch.object(flow, "async_step_wait_for_pairing_mode") as mock_wait,
-    ):
-        mock_wait.return_value = {"type": FlowResultType.SHOW_PROGRESS}
-        await flow.async_step_reconfigure(user_input={})
-
-    mock_wait.assert_called_once()
-
-
 async def test_user_flow_select_device() -> None:
     """Test user flow selecting a device triggers pairing."""
     flow = OolerConfigFlow()
@@ -428,23 +388,3 @@ async def test_pairing_complete_creates_entry() -> None:
         await flow.async_step_pairing_complete()
 
     mock_create.assert_called_once_with(OOLER_NAME)
-
-
-async def test_reconfigure_no_device() -> None:
-    """Test reconfigure aborts when device not found."""
-    flow = OolerConfigFlow()
-    flow.hass = MagicMock()
-    flow.context = {"entry_id": "test_entry_id"}
-
-    mock_entry = MagicMock()
-    mock_entry.unique_id = OOLER_ADDRESS
-    flow.hass.config_entries.async_get_entry.return_value = mock_entry
-
-    with patch(
-        "custom_components.ooler.config_flow.async_last_service_info",
-        return_value=None,
-    ):
-        result = await flow.async_step_reconfigure(user_input={})
-
-    assert result["type"] is FlowResultType.ABORT
-    assert result["reason"] == "no_devices_found"
