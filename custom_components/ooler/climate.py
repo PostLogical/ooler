@@ -222,7 +222,8 @@ class Ooler(OolerEntity, ClimateEntity):
         """Set new HVACMode (On/Off)."""
         await self.coordinator.async_ensure_connected()
         power = hvac_mode != HVACMode.OFF
-        await self.coordinator.client.set_power(power)
+        with self._device_command():
+            await self.coordinator.client.set_power(power)
 
     @override
     async def async_set_fan_mode(self, fan_mode: str) -> None:
@@ -234,9 +235,10 @@ class Ooler(OolerEntity, ClimateEntity):
             return
         await self.coordinator.async_ensure_connected()
         try:
-            await self.coordinator.client.set_mode(
-                cast("Literal['Silent', 'Regular', 'Boost']", fan_mode)
-            )
+            with self._device_command():
+                await self.coordinator.client.set_mode(
+                    cast("Literal['Silent', 'Regular', 'Boost']", fan_mode)
+                )
         except DeviceOffError as err:
             self._resync_after_refusal()
             raise ServiceValidationError(
@@ -254,7 +256,8 @@ class Ooler(OolerEntity, ClimateEntity):
             return
         await self.coordinator.async_ensure_connected()
         try:
-            await self.coordinator.client.set_temperature(int(temp))
+            with self._device_command():
+                await self.coordinator.client.set_temperature(int(temp))
         except DeviceOffError as err:
             self._resync_after_refusal()
             raise ServiceValidationError(
@@ -265,4 +268,5 @@ class Ooler(OolerEntity, ClimateEntity):
     async def async_start_deep_clean(self) -> None:
         """Start a deep clean, powering the unit on if it is off."""
         await self.coordinator.async_ensure_connected()
-        await self.coordinator.client.set_deep_clean(True)
+        with self._device_command():
+            await self.coordinator.client.set_deep_clean(True)

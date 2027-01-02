@@ -71,14 +71,16 @@ class OolerDeepCleanSwitch(OolerEntity, SwitchEntity):
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Start a deep clean, powering the unit on if it is off."""
         await self.coordinator.async_ensure_connected()
-        await self.coordinator.client.set_deep_clean(True)
+        with self._device_command():
+            await self.coordinator.client.set_deep_clean(True)
 
     @override
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Cancel a running deep clean."""
         await self.coordinator.async_ensure_connected()
         try:
-            await self.coordinator.client.set_deep_clean(False)
+            with self._device_command():
+                await self.coordinator.client.set_deep_clean(False)
         except DeviceOffError as err:
             self._resync_after_refusal()
             raise ServiceValidationError(

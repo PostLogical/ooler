@@ -1910,3 +1910,38 @@ async def test_coordinator_load_store_without_cached_schedule() -> None:
 
     assert "weekday" in coordinator.saved_schedules
     assert coordinator.cached_sleep_schedule is None
+
+
+@pytest.mark.parametrize("error", [BleakError("write failed"), TimeoutError()])
+async def test_schedule_write_bluetooth_failure_is_reported(
+    error: Exception,
+) -> None:
+    """A Bluetooth failure of a schedule write is a clean, translated error."""
+    coordinator, client = make_coordinator()
+    client.set_sleep_schedule.side_effect = error
+    listener = MagicMock()
+    coordinator.async_add_listener(listener)
+
+    with (
+        patch.object(OolerCoordinator, "device_name", "Bedroom"),
+        pytest.raises(HomeAssistantError) as excinfo,
+    ):
+        await coordinator.async_write_sleep_schedule(
+            [SleepScheduleNight(day=0, temps=[(time(22, 0), 68)], off_time=time(7, 0))]
+        )
+
+    assert not isinstance(excinfo.value, ServiceValidationError)
+    assert excinfo.value.translation_key == "command_failed"
+    assert excinfo.value.translation_placeholders == {"name": "Bedroom"}
+    assert excinfo.value.__cause__ is error
+    # Nothing was recorded as written.
+    coordinator._store.async_save.assert_not_called()
+    listener.assert_not_called()
+
+
+async def test_command_errors_leave_other_errors_alone() -> None:
+    """Only Bluetooth failures are translated; a refusal passes through."""
+    coordinator, client = make_coordinator()
+    client.clear_sleep_schedule.side_effect = DeviceOffError("off")
+    with pytest.raises(DeviceOffError):
+        await coordinator.async_disable_sleep_schedule()

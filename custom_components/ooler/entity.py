@@ -2,14 +2,19 @@
 
 from __future__ import annotations
 
-from typing import Any, override
+from contextlib import contextmanager
+from typing import TYPE_CHECKING, Any, override
 
 from homeassistant.core import callback
+from homeassistant.exceptions import HomeAssistantError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 from homeassistant.helpers.entity import Entity
 
-from .coordinator import OolerCoordinator
+from .coordinator import OolerCoordinator, command_errors
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 
 class OolerEntity(Entity):
@@ -51,6 +56,17 @@ class OolerEntity(Entity):
                 state.attributes,
                 force_update=True,
             )
+
+    @contextmanager
+    def _device_command(self) -> Iterator[None]:
+        """Send a command, reporting a Bluetooth failure as a clean error."""
+        try:
+            with command_errors(self.coordinator):
+                yield
+        except HomeAssistantError:
+            # Whether the write landed is unknown; show what we last read.
+            self._resync_after_refusal()
+            raise
 
     @override
     async def async_added_to_hass(self) -> None:

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+from contextlib import contextmanager
 from datetime import time, timedelta
 from typing import TYPE_CHECKING, Any
 
@@ -39,7 +40,7 @@ from ooler_ble_client import (
 from .const import _LOGGER, CONF_MODEL, DOMAIN
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Iterator
 
     from bleak.backends.device import BLEDevice
 
@@ -102,6 +103,26 @@ def _deserialize_schedule(data: dict[str, Any]) -> OolerSleepSchedule:
             )
         )
     return OolerSleepSchedule(nights=nights, seq=data.get("seq", 0))
+
+
+@contextmanager
+def command_errors(coordinator: OolerCoordinator) -> Iterator[None]:
+    """
+    Report a Bluetooth failure of a device command as a HomeAssistantError.
+
+    The library raises a BleakError once its own retries are used up. Left
+    alone, Home Assistant shows that as an unknown error and logs a traceback.
+    """
+    try:
+        yield
+    except (BleakError, TimeoutError) as err:
+        # The raised error already reports this to the user.
+        _LOGGER.debug("Command to Ooler %s failed", coordinator.address, exc_info=True)
+        raise HomeAssistantError(
+            translation_domain=DOMAIN,
+            translation_key="command_failed",
+            translation_placeholders={"name": coordinator.device_name},
+        ) from err
 
 
 class OolerCoordinator:
@@ -653,7 +674,8 @@ class OolerCoordinator:
                 translation_key="no_cached_schedule",
             )
         await self.async_ensure_connected()
-        await self.client.set_sleep_schedule(self._cached_sleep_schedule.nights)
+        with command_errors(self):
+            await self.client.set_sleep_schedule(self._cached_sleep_schedule.nights)
         self._validate_active_saved_name(self._cached_sleep_schedule)
         self._async_notify_listeners()
 
@@ -663,7 +685,8 @@ class OolerCoordinator:
         # one in memory.
         await self._async_set_cached_schedule(self.client.sleep_schedule)
         await self.async_ensure_connected()
-        await self.client.clear_sleep_schedule()
+        with command_errors(self):
+            await self.client.clear_sleep_schedule()
         # Identify saved name from cache so dropdown shows what will re-enable
         self._active_saved_name = None
         if self._cached_sleep_schedule is not None:
@@ -675,7 +698,8 @@ class OolerCoordinator:
     ) -> None:
         """Write a sleep schedule to the device."""
         await self.async_ensure_connected()
-        await self.client.set_sleep_schedule(nights)
+        with command_errors(self):
+            await self.client.set_sleep_schedule(nights)
         await self._async_set_cached_schedule(self.client.sleep_schedule)
         self._active_saved_name = None
         if self._cached_sleep_schedule is not None:
@@ -785,7 +809,8 @@ class OolerCoordinator:
             )
         schedule = self._saved_schedules[name]
         await self.async_ensure_connected()
-        await self.client.set_sleep_schedule(schedule.nights)
+        with command_errors(self):
+            await self.client.set_sleep_schedule(schedule.nights)
         await self._async_set_cached_schedule(self.client.sleep_schedule)
         self._active_saved_name = name
         self._async_notify_listeners()

@@ -55,6 +55,9 @@
     "connect_failed": {
       "message": "Failed to connect to Ooler {address}"
     },
+    "command_failed": {
+      "message": "Bluetooth error while sending a command to {name}. It may not have been applied."
+    },
     "no_cached_schedule": {
       "message": "No cached sleep schedule to enable"
     },

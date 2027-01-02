@@ -6,10 +6,11 @@ import importlib.util
 from unittest.mock import MagicMock, patch
 
 import pytest
+from bleak.exc import BleakError
 from homeassistant.components.climate import ClimateEntityFeature, HVACAction, HVACMode
 from homeassistant.const import UnitOfTemperature
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import ServiceValidationError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from ooler_ble_client import DeviceOffError
 
 from custom_components.ooler import climate
@@ -258,6 +259,20 @@ class TestOolerClimate:
         entity.coordinator.client.set_mode.side_effect = DeviceOffError("off")
         with pytest.raises(ServiceValidationError):
             await entity.async_set_fan_mode("Silent")
+        _, kwargs = entity.hass.states.async_set.call_args
+        assert kwargs["force_update"] is True
+
+    async def test_set_power_bluetooth_failure(self) -> None:
+        """Test a Bluetooth failure is a translated error and resyncs the UI."""
+        entity = self._make_entity()
+        entity.hass = MagicMock()
+        entity.entity_id = "climate.tawaret"
+        entity.hass.states.get.return_value = MagicMock(state="auto", attributes={})
+        entity.coordinator.client.set_power.side_effect = BleakError("write failed")
+        with pytest.raises(HomeAssistantError) as excinfo:
+            await entity.async_set_hvac_mode(HVACMode.OFF)
+        assert not isinstance(excinfo.value, ServiceValidationError)
+        assert excinfo.value.translation_key == "command_failed"
         _, kwargs = entity.hass.states.async_set.call_args
         assert kwargs["force_update"] is True
 
