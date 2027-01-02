@@ -10,7 +10,7 @@ This is a Home Assistant custom component (`custom_components/ooler/`) that cont
 - `coordinator.py` — `OolerCoordinator` class. Manages BLE connection lifecycle, reconnection, polling, temperature unit sync, sleep schedule state, clock sync, and saved schedule persistence.
 - `entity.py` — `OolerEntity` base class. Provides `device_info`, `available`, and listener registration shared by all entity platforms.
 - `climate.py` — Climate entity (thermostat control: power, temperature, fan mode).
-- `sensor.py` — Two sensors: Water level (%) and Schedule Tonight (tonight's sleep schedule summary with detailed attributes).
+- `sensor.py` — Two sensors: Water level (%) and Schedule Tonight (tonight's sleep schedule summary with detailed attributes; it also refreshes at local midnight, when "tonight" changes and the device reports nothing).
 - `select.py` — Saved Schedule select entity. Lets users pick from named saved schedules to load onto the device.
 - `switch.py` — Three switches: Deep Clean (start/cancel a deep clean), Sleep Schedule (toggle active schedule on/off with caching), and Bluetooth Connection (enable/disable auto-connect).
 - `services.py` — Service handlers: `get_schedule`, `set_schedule`, `save_schedule`, `load_schedule`, `delete_schedule`. Targets (device, entity, area, floor, label) are resolved with HA's `async_extract_config_entry_ids`; write services apply to every targeted Ooler, `get_schedule` requires exactly one. `clean_service` is an entity service registered in `climate.py`.
@@ -151,7 +151,7 @@ Some Ooler units have a firmware fault: after a **deep clean cycle runs to compl
 
 ## Testing
 
-- 324 tests, 100% coverage required (`pyproject.toml` fail-under=100)
+- 325 tests, 100% coverage required (`pyproject.toml` fail-under=100)
 - Tests use `MagicMock`/`AsyncMock` for the library client
 - `make_mock_hass()` closes coroutines passed to `async_create_task` to prevent unawaited coroutine warnings
 - `make_coordinator()` in `test_coordinator.py` mocks the store and defaults to a device that a Bluetooth adapter has already seen (`has_ble_device=True`)

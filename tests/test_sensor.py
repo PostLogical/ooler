@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from datetime import time
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from homeassistant.core import HomeAssistant
 from ooler_ble_client import SleepScheduleNight, WarmWake
@@ -187,3 +187,21 @@ class TestOolerScheduleTonightSensor:
 
         entity = self._make_entity(connected=False)
         assert entity.available is False
+
+
+async def test_schedule_tonight_refreshes_at_midnight() -> None:
+    """The sensor writes state at local midnight, until it is removed."""
+    sensor = OolerScheduleTonightSensor(
+        make_coordinator_with_client(make_mock_client())
+    )
+    sensor.hass = MagicMock(spec=HomeAssistant)
+    removers: list = []
+    sensor.async_on_remove = removers.append
+
+    with patch("custom_components.ooler.sensor.async_track_time_change") as track:
+        await sensor.async_added_to_hass()
+
+    track.assert_called_once_with(
+        sensor.hass, sensor._handle_state_update, hour=0, minute=0, second=0
+    )
+    assert track.return_value in removers

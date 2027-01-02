@@ -8,6 +8,7 @@ from homeassistant.components.sensor import SensorEntity
 from homeassistant.const import PERCENTAGE
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.event import async_track_time_change
 
 from . import OolerConfigEntry
 from .coordinator import OolerCoordinator
@@ -68,6 +69,17 @@ class OolerScheduleTonightSensor(OolerEntity, SensorEntity):
         """Initialize the schedule tonight sensor entity."""
         super().__init__(coordinator)
         self._attr_unique_id = f"{coordinator.address}_schedule_tonight"
+
+    @override
+    async def async_added_to_hass(self) -> None:
+        """Also refresh at local midnight, when "tonight" becomes another night."""
+        await super().async_added_to_hass()
+        # Nothing else writes state then: the device reports no change.
+        self.async_on_remove(
+            async_track_time_change(
+                self.hass, self._handle_state_update, hour=0, minute=0, second=0
+            )
+        )
 
     @property
     @override
