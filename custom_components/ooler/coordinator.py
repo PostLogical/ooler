@@ -18,7 +18,7 @@ from homeassistant.components.bluetooth.match import ADDRESS
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import EVENT_HOMEASSISTANT_STOP
 from homeassistant.core import CALLBACK_TYPE, Event, HomeAssistant, callback
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.helpers.event import async_track_time_interval
@@ -40,6 +40,8 @@ from .const import _LOGGER, CONF_MODEL, DOMAIN
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from bleak.backends.device import BLEDevice
 
 RECONNECT_INTERVAL = timedelta(seconds=60)
 POLL_INTERVAL = timedelta(minutes=5)
@@ -120,6 +122,10 @@ class OolerCoordinator:
         # Auto-reconnect retries every minute while the device is unreachable,
         # so a failure is logged once and then at debug until it reconnects.
         self._unavailable_logged: bool = False
+        # The library cannot connect until it has been handed a BLEDevice, and
+        # Home Assistant has none to give until a Bluetooth adapter has seen
+        # the Ooler.
+        self._has_ble_device: bool = False
         self._unit_synced: bool = False
         self._cached_sleep_schedule: OolerSleepSchedule | None = None
         self._ha_unit: TemperatureUnit = (
@@ -184,7 +190,7 @@ class OolerCoordinator:
             self.hass, self.address, connectable=True
         )
         if ble_device:
-            self.client.set_ble_device(ble_device)
+            self._set_ble_device(ble_device)
 
         # Register for BLE advertisement callbacks
         cleanups.append(
@@ -239,6 +245,7 @@ class OolerCoordinator:
 
     async def async_ensure_connected(self) -> None:
         """Ensure the client is connected, raising HomeAssistantError on failure."""
+        self._raise_if_connection_disabled()
         if self.client.is_connected:
             return
         # If a connect is already in-flight, await it instead of starting another
@@ -246,6 +253,12 @@ class OolerCoordinator:
             await self._connect_task
         # The in-flight task may have connected us; only connect if it did not.
         if not self.client.is_connected:
+            if not self._has_ble_device and not self._async_refresh_ble_device():
+                raise HomeAssistantError(
+                    translation_domain=DOMAIN,
+                    translation_key="device_not_seen",
+                    translation_placeholders={"address": self.address},
+                )
             try:
                 await self.client.connect()
             except (BleakError, TimeoutError) as err:
@@ -258,14 +271,49 @@ class OolerCoordinator:
                     translation_key="connect_failed",
                     translation_placeholders={"address": self.address},
                 ) from err
+            if not self.connection_enabled:
+                # The Bluetooth Connection switch was turned off while this
+                # connect was in flight. The switch wins.
+                await self.client.stop()
+                self._raise_if_connection_disabled()
             await self._async_post_connect()
+
+    def _raise_if_connection_disabled(self) -> None:
+        """Refuse to use the device while the connection switch is off."""
+        if not self.connection_enabled:
+            raise ServiceValidationError(
+                translation_domain=DOMAIN,
+                translation_key="connection_disabled",
+            )
+
+    def _set_ble_device(self, ble_device: BLEDevice) -> None:
+        """Hand the library the BLEDevice to connect through."""
+        self.client.set_ble_device(ble_device)
+        self._has_ble_device = True
+
+    def _async_refresh_ble_device(self) -> bool:
+        """Refresh the BLEDevice from the cache; false if there has never been one."""
+        fresh_device = async_ble_device_from_address(
+            self.hass, self.address, connectable=True
+        )
+        if fresh_device:
+            self._set_ble_device(fresh_device)
+        return self._has_ble_device
 
     async def _async_connect(self, *, stagger: bool = False) -> None:
         """Connect to the device, syncing settings on first connect."""
         try:
             if stagger:
                 await asyncio.sleep(self._reconnect_delay)
+                if not self.connection_enabled:
+                    # Switched off, or unloaded, during the delay.
+                    return
             await self.client.connect()
+            if not self.connection_enabled:
+                # Switched off, or unloaded, while connecting. Read the flag as
+                # it is now, so that off-then-on leaves the connection up.
+                await self.client.stop()
+                return
             if (
                 not self._unit_synced
                 and self.client.state.temperature_unit != self._ha_unit
@@ -323,12 +371,30 @@ class OolerCoordinator:
                 self.address,
                 exc_info=True,
             )
+        except ValueError as err:
+            # The library could not parse what the device holds. Nothing read
+            # is kept, and the rest of the connect still runs.
+            _LOGGER.warning(
+                "Ooler %s returned a sleep schedule that could not be read: %s",
+                self.address,
+                err,
+            )
         await self._async_sync_clock()
         self._async_notify_listeners()
 
     def _schedule_connect(self, *, stagger: bool = False) -> None:
         """Schedule a connection attempt if one isn't already running."""
         if self._connect_task and not self._connect_task.done():
+            return
+        if not self._has_ble_device:
+            # Nothing to connect through yet. An advertisement or the periodic
+            # check supplies the BLEDevice once an adapter sees the Ooler.
+            if not self._unavailable_logged:
+                _LOGGER.info(
+                    "Ooler %s is unavailable: not yet seen by a Bluetooth adapter",
+                    self.address,
+                )
+                self._unavailable_logged = True
             return
         self._connect_task = self.hass.async_create_task(
             self._async_connect(stagger=stagger)
@@ -341,7 +407,7 @@ class OolerCoordinator:
         change: BluetoothChange,
     ) -> None:
         """Update from a BLE callback."""
-        self.client.set_ble_device(service_info.device)
+        self._set_ble_device(service_info.device)
         if self.connection_enabled and not self.client.is_connected:
             self._schedule_connect()
 
@@ -483,11 +549,7 @@ class OolerCoordinator:
     def _async_reconnect_check(self, _now: object = None) -> None:
         """Periodically attempt reconnection if disconnected."""
         if self.connection_enabled and not self.client.is_connected:
-            fresh_device = async_ble_device_from_address(
-                self.hass, self.address, connectable=True
-            )
-            if fresh_device:
-                self.client.set_ble_device(fresh_device)
+            self._async_refresh_ble_device()
             _LOGGER.debug("Periodic reconnect attempt for Ooler %s", self.address)
             self._schedule_connect(stagger=True)
 
@@ -698,4 +760,6 @@ class OolerCoordinator:
 
     async def _async_stop(self, _event: Event) -> None:
         """Close the connection on HA shutdown."""
-        await self.client.stop()
+        # Through async_stop, so that the disconnect does not schedule a
+        # reconnect that Home Assistant would then wait for.
+        await self.async_stop()

@@ -10,7 +10,7 @@ from unittest.mock import AsyncMock, MagicMock, patch
 import pytest
 from bleak.exc import BleakError
 from homeassistant.core import HomeAssistant
-from homeassistant.exceptions import HomeAssistantError
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers import issue_registry as ir
 from homeassistant.util.unit_system import METRIC_SYSTEM
 from ooler_ble_client import (
@@ -58,9 +58,17 @@ def make_mock_hass() -> MagicMock:
 
 
 def make_coordinator(
-    *, connected: bool = True, hass: MagicMock | None = None
+    *,
+    connected: bool = True,
+    hass: MagicMock | None = None,
+    has_ble_device: bool = True,
 ) -> tuple[OolerCoordinator, MagicMock]:
-    """Create a coordinator with a mocked client."""
+    """
+    Create a coordinator with a mocked client.
+
+    By default a Bluetooth adapter has already seen the device, as it has on
+    any install where the Ooler is in range.
+    """
     if hass is None:
         hass = make_mock_hass()
     client = make_mock_client(connected=connected)
@@ -70,6 +78,7 @@ def make_coordinator(
         return_value=client,
     ):
         coordinator = OolerCoordinator(hass, entry)
+    coordinator._has_ble_device = has_ble_device
     return coordinator, client
 
 
@@ -518,11 +527,37 @@ async def test_coordinator_poll_check_disabled() -> None:
 
 
 async def test_coordinator_async_stop_event() -> None:
-    """Test _async_stop event handler disconnects."""
+    """Test _async_stop event handler disconnects and stays disconnected."""
     coordinator, client = make_coordinator()
 
     await coordinator._async_stop(MagicMock())
     client.stop.assert_called_once()
+    assert coordinator.connection_enabled is False
+
+
+async def test_coordinator_stop_event_schedules_no_reconnect() -> None:
+    """Test the shutdown disconnect does not schedule a reconnect."""
+    hass = make_mock_hass()
+    coordinator = OolerCoordinator(hass, make_mock_entry())
+    coordinator._has_ble_device = True
+    library = coordinator.client
+    library.register_callback(coordinator._async_on_state_change)
+    bleak_client = MagicMock()
+    bleak_client.is_connected = True
+    bleak_client.stop_notify = AsyncMock()
+
+    async def disconnect() -> None:
+        # What a Bluetooth backend does when the client itself disconnects.
+        bleak_client.is_connected = False
+        library._disconnected_callback(bleak_client)
+
+    bleak_client.disconnect = disconnect
+    library._client = bleak_client
+
+    await coordinator._async_stop(MagicMock())
+
+    assert not coordinator.is_connected
+    hass.async_create_task.assert_not_called()
 
 
 async def test_coordinator_stagger_connect() -> None:
@@ -1599,3 +1634,184 @@ async def test_connection_event_setpoint_override_unfixable_reraises_after_ignor
     reissue = ir.async_get(hass).async_get_issue(DOMAIN, issue_id)
     assert reissue is not None
     assert reissue.dismissed_version is None
+
+
+# --- No BLEDevice yet (no Bluetooth adapter has seen the Ooler) ---
+
+
+async def test_coordinator_reconnect_check_without_ble_device(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test no connect is attempted, and it is logged once, with no BLEDevice."""
+    coordinator, client = make_coordinator(connected=False, has_ble_device=False)
+
+    with (
+        caplog.at_level(logging.DEBUG),
+        patch(
+            "custom_components.ooler.coordinator.async_ble_device_from_address",
+            return_value=None,
+        ),
+    ):
+        coordinator._async_reconnect_check()
+        coordinator._async_reconnect_check()
+
+    coordinator.hass.async_create_task.assert_not_called()
+    client.set_ble_device.assert_not_called()
+    infos = [r for r in caplog.records if r.levelno >= logging.INFO]
+    assert len(infos) == 1
+    assert "not yet seen by a Bluetooth adapter" in infos[0].getMessage()
+
+
+async def test_coordinator_reconnect_check_ble_device_appears() -> None:
+    """Test the periodic check connects once the BLEDevice turns up."""
+    coordinator, client = make_coordinator(connected=False, has_ble_device=False)
+    fresh_device = MagicMock()
+
+    with patch(
+        "custom_components.ooler.coordinator.async_ble_device_from_address",
+        return_value=fresh_device,
+    ):
+        coordinator._async_reconnect_check()
+
+    client.set_ble_device.assert_called_once_with(fresh_device)
+    coordinator.hass.async_create_task.assert_called_once()
+
+
+async def test_coordinator_advertisement_supplies_ble_device() -> None:
+    """Test an advertisement supplies the BLEDevice and schedules a connect."""
+    coordinator, client = make_coordinator(connected=False, has_ble_device=False)
+    service_info = MagicMock()
+
+    coordinator._async_update_ble(service_info, MagicMock())
+
+    client.set_ble_device.assert_called_once_with(service_info.device)
+    coordinator.hass.async_create_task.assert_called_once()
+
+
+async def test_coordinator_ensure_connected_without_ble_device() -> None:
+    """Test a command with no BLEDevice raises a translated error."""
+    coordinator, client = make_coordinator(connected=False, has_ble_device=False)
+
+    with (
+        patch(
+            "custom_components.ooler.coordinator.async_ble_device_from_address",
+            return_value=None,
+        ),
+        pytest.raises(HomeAssistantError) as exc_info,
+    ):
+        await coordinator.async_ensure_connected()
+
+    assert exc_info.value.translation_key == "device_not_seen"
+    client.connect.assert_not_called()
+
+
+async def test_coordinator_ensure_connected_finds_ble_device() -> None:
+    """Test a command looks the BLEDevice up when there has never been one."""
+    coordinator, client = make_coordinator(connected=False, has_ble_device=False)
+    fresh_device = MagicMock()
+
+    with patch(
+        "custom_components.ooler.coordinator.async_ble_device_from_address",
+        return_value=fresh_device,
+    ):
+        await coordinator.async_ensure_connected()
+
+    client.set_ble_device.assert_called_once_with(fresh_device)
+    client.connect.assert_called_once()
+
+
+# --- Bluetooth Connection switch off ---
+
+
+async def test_coordinator_ensure_connected_refuses_when_disabled() -> None:
+    """Test commands are refused while the connection switch is off."""
+    coordinator, client = make_coordinator(connected=False)
+    coordinator.connection_enabled = False
+
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await coordinator.async_ensure_connected()
+
+    assert exc_info.value.translation_key == "connection_disabled"
+    client.connect.assert_not_called()
+
+
+async def test_coordinator_ensure_connected_disabled_while_connecting() -> None:
+    """Test a command's own connect is dropped if the switch goes off meanwhile."""
+    coordinator, client = make_coordinator(connected=False)
+
+    async def connect() -> None:
+        coordinator.connection_enabled = False
+
+    client.connect = AsyncMock(side_effect=connect)
+
+    with pytest.raises(ServiceValidationError) as exc_info:
+        await coordinator.async_ensure_connected()
+
+    assert exc_info.value.translation_key == "connection_disabled"
+    client.stop.assert_called_once()
+    client.read_sleep_schedule.assert_not_called()
+
+
+async def test_coordinator_connect_disabled_during_stagger() -> None:
+    """Test a staggered reconnect gives up if disabled during its delay."""
+    coordinator, client = make_coordinator(connected=False)
+
+    async def sleep(_delay: float) -> None:
+        coordinator.connection_enabled = False
+
+    with patch("custom_components.ooler.coordinator.asyncio.sleep", sleep):
+        await coordinator._async_connect(stagger=True)
+
+    client.connect.assert_not_called()
+
+
+async def test_coordinator_connect_disabled_while_connecting() -> None:
+    """Test a connect that finishes after the switch went off is dropped."""
+    coordinator, client = make_coordinator(connected=False)
+
+    async def connect() -> None:
+        coordinator.connection_enabled = False
+
+    client.connect = AsyncMock(side_effect=connect)
+
+    await coordinator._async_connect()
+
+    client.stop.assert_called_once()
+    client.set_temperature_unit.assert_not_called()
+    client.read_sleep_schedule.assert_not_called()
+
+
+async def test_coordinator_connect_off_then_on_keeps_connection() -> None:
+    """Test off-then-on during a connect leaves the connection up."""
+    coordinator, client = make_coordinator(connected=False)
+
+    async def connect() -> None:
+        coordinator.connection_enabled = False
+        coordinator.connection_enabled = True
+
+    client.connect = AsyncMock(side_effect=connect)
+
+    await coordinator._async_connect()
+
+    client.stop.assert_not_called()
+    client.read_sleep_schedule.assert_called_once()
+
+
+async def test_coordinator_post_connect_unreadable_schedule(
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """Test a schedule the library cannot parse does not abort the connect."""
+    coordinator, client = make_coordinator()
+    client.read_sleep_schedule = AsyncMock(
+        side_effect=ValueError("SCHEDULE_TIMES must be 140 bytes, got 3")
+    )
+    listener = MagicMock()
+    coordinator.async_add_listener(listener)
+
+    with caplog.at_level(logging.WARNING):
+        await coordinator._async_post_connect()
+
+    assert "could not be read" in caplog.text
+    assert coordinator._cached_sleep_schedule is None
+    client.sync_clock.assert_called_once()
+    listener.assert_called_once()
