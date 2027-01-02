@@ -5,8 +5,10 @@ from __future__ import annotations
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import issue_registry as ir
 
-from .coordinator import OolerCoordinator
+from .const import DOMAIN
+from .coordinator import OolerCoordinator, setpoint_override_issue_id
 from .services import async_register_services, async_unregister_services
 
 PLATFORMS: list[Platform] = [
@@ -43,10 +45,19 @@ async def async_unload_entry(hass: HomeAssistant, entry: OolerConfigEntry) -> bo
     if unloaded:
         remaining = [
             e
-            for e in hass.config_entries.async_entries("ooler")
+            for e in hass.config_entries.async_entries(DOMAIN)
             if e.entry_id != entry.entry_id
         ]
         if not remaining:
             async_unregister_services(hass)
 
     return unloaded
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: OolerConfigEntry) -> None:
+    """Clear a repair issue that would otherwise outlive its device."""
+    # Saved schedules are left in storage on purpose: removing and re-adding
+    # the integration is a common troubleshooting step, and they are the
+    # user's own work.
+    if entry.unique_id is not None:
+        ir.async_delete_issue(hass, DOMAIN, setpoint_override_issue_id(entry.unique_id))

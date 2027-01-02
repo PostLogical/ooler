@@ -6,13 +6,16 @@ from unittest.mock import AsyncMock, MagicMock, patch
 
 from homeassistant.const import Platform
 from homeassistant.core import HomeAssistant
+from homeassistant.helpers import issue_registry as ir
 
 from custom_components.ooler import (
     PLATFORMS,
     OolerConfigEntry,
+    async_remove_entry,
     async_setup_entry,
     async_unload_entry,
 )
+from custom_components.ooler.const import DOMAIN
 
 from .conftest import OOLER_ADDRESS, OOLER_NAME
 
@@ -128,3 +131,30 @@ async def test_unload_entry_failure() -> None:
     assert result is False
     mock_coordinator.async_stop.assert_called_once()
     mock_unregister.assert_not_called()
+
+
+async def test_remove_entry_clears_repair_issue(hass: HomeAssistant) -> None:
+    """Test removing an entry deletes its setpoint-override repair issue."""
+    issue_id = f"setpoint_override_{OOLER_ADDRESS}"
+    ir.async_create_issue(
+        hass,
+        DOMAIN,
+        issue_id,
+        is_fixable=False,
+        severity=ir.IssueSeverity.WARNING,
+        translation_key="setpoint_override_unfixable",
+    )
+    entry = MagicMock(spec=OolerConfigEntry)
+    entry.unique_id = OOLER_ADDRESS
+
+    await async_remove_entry(hass, entry)
+
+    assert ir.async_get(hass).async_get_issue(DOMAIN, issue_id) is None
+
+
+async def test_remove_entry_without_unique_id(hass: HomeAssistant) -> None:
+    """Test removing an entry with no address does nothing."""
+    entry = MagicMock(spec=OolerConfigEntry)
+    entry.unique_id = None
+
+    await async_remove_entry(hass, entry)

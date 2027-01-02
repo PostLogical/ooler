@@ -50,6 +50,11 @@ CLOCK_SYNC_INTERVAL = timedelta(hours=4)
 STORAGE_VERSION = 1
 
 
+def setpoint_override_issue_id(address: str) -> str:
+    """Return the repair issue id for a device's setpoint-override fault."""
+    return f"setpoint_override_{address}"
+
+
 def _serialize_schedule(schedule: OolerSleepSchedule) -> dict[str, Any]:
     """Serialize an OolerSleepSchedule to a JSON-compatible dict."""
     nights = []
@@ -163,6 +168,16 @@ class OolerCoordinator:
     def is_connected(self) -> bool:
         """Return whether the device is connected."""
         return self.client.is_connected
+
+    @property
+    def device_name(self) -> str:
+        """Return the name the user sees on the device page, else the address."""
+        device = dr.async_get(self.hass).async_get_device(
+            connections={(dr.CONNECTION_BLUETOOTH, self.address)}
+        )
+        if device is None:
+            return self.address
+        return device.name_by_user or device.name or self.address
 
     @callback
     def async_add_listener(self, update_callback: Callable[[], None]) -> CALLBACK_TYPE:
@@ -501,27 +516,19 @@ class OolerCoordinator:
             # Show the name the user sees on the device page (a rename writes
             # name_by_user; entry.title would go stale). Fall back to the MAC
             # if the registry entry isn't there yet — e.g. very early in setup.
-            device = dr.async_get(self.hass).async_get_device(
-                connections={(dr.CONNECTION_BLUETOOTH, self.address)}
-            )
-            name = (
-                (device.name_by_user or device.name or self.address)
-                if device
-                else self.address
-            )
+            name = self.device_name
             # No recovery event exists, so this issue is cleared by hand via
             # Ignore; "since" lets a stale card read as past-tense, not "broken
             # now". Delete any prior entry first: HA keeps an Ignored issue's
             # dismissed_version across a re-raise, which would silently mute a
             # genuine recurrence — deleting drops that so a new episode always
             # notifies (and makes the card re-showable).
-            ir.async_delete_issue(
-                self.hass, DOMAIN, f"setpoint_override_{self.address}"
-            )
+            issue_id = setpoint_override_issue_id(self.address)
+            ir.async_delete_issue(self.hass, DOMAIN, issue_id)
             ir.async_create_issue(
                 self.hass,
                 DOMAIN,
-                f"setpoint_override_{self.address}",
+                issue_id,
                 is_fixable=False,
                 severity=ir.IssueSeverity.WARNING,
                 learn_more_url="https://github.com/PostLogical/ooler/issues",

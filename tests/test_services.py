@@ -2,24 +2,31 @@
 
 from __future__ import annotations
 
+import inspect
 from datetime import time
 from unittest.mock import AsyncMock, MagicMock, patch
 
 import pytest
-from homeassistant.config_entries import ConfigEntryState
-from homeassistant.core import ServiceCall
-from homeassistant.exceptions import HomeAssistantError
+import voluptuous as vol
+from bleak.exc import BleakError
+from homeassistant.config_entries import ConfigEntry, ConfigEntryState
+from homeassistant.core import HomeAssistant, ServiceCall
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
+from homeassistant.helpers import area_registry as ar
+from homeassistant.helpers import device_registry as dr
+from homeassistant.helpers import entity_registry as er
 from ooler_ble_client import OolerSleepSchedule, SleepScheduleNight, WarmWake
 
-from custom_components.ooler.const import DOMAIN
+from custom_components.ooler.const import CONF_MODEL, DOMAIN
 from custom_components.ooler.services import (
     _format_schedule_response,
-    _get_coordinator,
     _parse_nights,
     _parse_time,
     async_register_services,
     async_unregister_services,
 )
+
+from .conftest import OOLER_ADDRESS
 
 
 def make_mock_call(data: dict, device_id: str = "device_123") -> ServiceCall:
@@ -184,157 +191,6 @@ class TestParseNights:
             )
 
 
-class TestGetCoordinator:
-    """Tests for _get_coordinator helper."""
-
-    def test_no_target(self) -> None:
-        """Test error when no target specified."""
-        hass = MagicMock()
-        call = MagicMock(spec=ServiceCall)
-        call.data = {}
-        with pytest.raises(HomeAssistantError, match="device_not_found"):
-            _get_coordinator(hass, call)
-
-    def test_device_not_found(self) -> None:
-        """Test falls through when device not in registry."""
-        hass = MagicMock()
-        call = make_mock_call({})
-        with patch("custom_components.ooler.services.dr.async_get") as mock_dr:
-            mock_dr.return_value.async_get.return_value = None
-            with pytest.raises(HomeAssistantError, match="device_not_found"):
-                _get_coordinator(hass, call)
-
-    def test_no_ooler_entry_for_device(self) -> None:
-        """Test falls through when device has no Ooler config entry."""
-        hass = MagicMock()
-        call = make_mock_call({})
-
-        device_entry = MagicMock()
-        device_entry.config_entries = {"some_other_entry"}
-
-        other_entry = MagicMock()
-        other_entry.domain = "other"
-        other_entry.state = ConfigEntryState.LOADED
-
-        with patch("custom_components.ooler.services.dr.async_get") as mock_dr:
-            mock_dr.return_value.async_get.return_value = device_entry
-            hass.config_entries.async_get_entry.return_value = other_entry
-            with pytest.raises(HomeAssistantError, match="device_not_found"):
-                _get_coordinator(hass, call)
-
-    def test_found_via_device_id(self) -> None:
-        """Test successfully resolving coordinator via device_id."""
-        hass = MagicMock()
-        call = make_mock_call({})
-
-        device_entry = MagicMock()
-        device_entry.config_entries = {"entry_123"}
-
-        mock_coordinator = MagicMock()
-        config_entry = MagicMock()
-        config_entry.domain = DOMAIN
-        config_entry.state = ConfigEntryState.LOADED
-        config_entry.runtime_data = mock_coordinator
-
-        with patch("custom_components.ooler.services.dr.async_get") as mock_dr:
-            mock_dr.return_value.async_get.return_value = device_entry
-            hass.config_entries.async_get_entry.return_value = config_entry
-            result = _get_coordinator(hass, call)
-
-        assert result is mock_coordinator
-
-    def test_device_id_as_list(self) -> None:
-        """Test device_id passed as a list."""
-        hass = MagicMock()
-        call = MagicMock(spec=ServiceCall)
-        call.data = {"device_id": ["device_123"]}
-
-        device_entry = MagicMock()
-        device_entry.config_entries = {"entry_123"}
-
-        mock_coordinator = MagicMock()
-        config_entry = MagicMock()
-        config_entry.domain = DOMAIN
-        config_entry.state = ConfigEntryState.LOADED
-        config_entry.runtime_data = mock_coordinator
-
-        with patch("custom_components.ooler.services.dr.async_get") as mock_dr:
-            mock_dr.return_value.async_get.return_value = device_entry
-            hass.config_entries.async_get_entry.return_value = config_entry
-            result = _get_coordinator(hass, call)
-
-        assert result is mock_coordinator
-
-    def test_found_via_entity_id(self) -> None:
-        """Test resolving coordinator via entity_id fallback."""
-        hass = MagicMock()
-        call = MagicMock(spec=ServiceCall)
-        call.data = {"entity_id": "climate.ooler"}
-
-        mock_coordinator = MagicMock()
-        config_entry = MagicMock()
-        config_entry.domain = DOMAIN
-        config_entry.state = ConfigEntryState.LOADED
-        config_entry.runtime_data = mock_coordinator
-
-        ent_entry = MagicMock()
-        ent_entry.config_entry_id = "entry_123"
-
-        with patch("custom_components.ooler.services.er.async_get") as mock_er:
-            mock_er.return_value.async_get.return_value = ent_entry
-            hass.config_entries.async_get_entry.return_value = config_entry
-            result = _get_coordinator(hass, call)
-
-        assert result is mock_coordinator
-
-    def test_entity_id_as_list(self) -> None:
-        """Test entity_id passed as a list."""
-        hass = MagicMock()
-        call = MagicMock(spec=ServiceCall)
-        call.data = {"entity_id": ["climate.ooler"]}
-
-        mock_coordinator = MagicMock()
-        config_entry = MagicMock()
-        config_entry.domain = DOMAIN
-        config_entry.state = ConfigEntryState.LOADED
-        config_entry.runtime_data = mock_coordinator
-
-        ent_entry = MagicMock()
-        ent_entry.config_entry_id = "entry_123"
-
-        with patch("custom_components.ooler.services.er.async_get") as mock_er:
-            mock_er.return_value.async_get.return_value = ent_entry
-            hass.config_entries.async_get_entry.return_value = config_entry
-            result = _get_coordinator(hass, call)
-
-        assert result is mock_coordinator
-
-    def test_entity_not_in_registry(self) -> None:
-        """Test error when entity not found in registry."""
-        hass = MagicMock()
-        call = MagicMock(spec=ServiceCall)
-        call.data = {"entity_id": "climate.nonexistent"}
-
-        with patch("custom_components.ooler.services.er.async_get") as mock_er:
-            mock_er.return_value.async_get.return_value = None
-            with pytest.raises(HomeAssistantError, match="device_not_found"):
-                _get_coordinator(hass, call)
-
-    def test_entity_no_config_entry(self) -> None:
-        """Test error when entity has no config entry."""
-        hass = MagicMock()
-        call = MagicMock(spec=ServiceCall)
-        call.data = {"entity_id": "climate.ooler"}
-
-        ent_entry = MagicMock()
-        ent_entry.config_entry_id = None
-
-        with patch("custom_components.ooler.services.er.async_get") as mock_er:
-            mock_er.return_value.async_get.return_value = ent_entry
-            with pytest.raises(HomeAssistantError, match="device_not_found"):
-                _get_coordinator(hass, call)
-
-
 class TestServiceRegistration:
     """Tests for service registration/unregistration."""
 
@@ -392,8 +248,8 @@ class TestServiceHandlers:
         call = make_mock_call({"name": "weekday"})
 
         with patch(
-            "custom_components.ooler.services._get_coordinator",
-            return_value=mock_coordinator,
+            "custom_components.ooler.services._async_get_coordinators",
+            return_value=[mock_coordinator],
         ):
             await handler(call)
 
@@ -410,8 +266,8 @@ class TestServiceHandlers:
         call = make_mock_call({"name": "weekday"})
 
         with patch(
-            "custom_components.ooler.services._get_coordinator",
-            return_value=mock_coordinator,
+            "custom_components.ooler.services._async_get_coordinators",
+            return_value=[mock_coordinator],
         ):
             await handler(call)
 
@@ -428,8 +284,8 @@ class TestServiceHandlers:
         call = make_mock_call({"name": "weekday"})
 
         with patch(
-            "custom_components.ooler.services._get_coordinator",
-            return_value=mock_coordinator,
+            "custom_components.ooler.services._async_get_coordinators",
+            return_value=[mock_coordinator],
         ):
             await handler(call)
 
@@ -457,8 +313,8 @@ class TestServiceHandlers:
         )
 
         with patch(
-            "custom_components.ooler.services._get_coordinator",
-            return_value=mock_coordinator,
+            "custom_components.ooler.services._async_get_coordinators",
+            return_value=[mock_coordinator],
         ):
             await handler(call)
 
@@ -493,8 +349,8 @@ class TestServiceHandlers:
 
         with (
             patch(
-                "custom_components.ooler.services._get_coordinator",
-                return_value=mock_coordinator,
+                "custom_components.ooler.services._async_get_coordinators",
+                return_value=[mock_coordinator],
             ),
             pytest.raises(HomeAssistantError, match="schedule_write_failed"),
         ):
@@ -521,8 +377,8 @@ class TestServiceHandlers:
         call = make_mock_call({})
 
         with patch(
-            "custom_components.ooler.services._get_coordinator",
-            return_value=mock_coordinator,
+            "custom_components.ooler.services._async_get_coordinators",
+            return_value=[mock_coordinator],
         ):
             result = await handler(call)
 
@@ -669,3 +525,313 @@ class TestFormatScheduleResponse:
         assert len(result["nights"]) == 2
         assert result["nights"][0]["days"] == [0]
         assert result["nights"][1]["days"] == [5]
+
+
+NIGHT = {"days": [1], "bedtime": "22:00", "off_time": "06:00", "temperature": 65}
+
+
+class TestScheduleTemperatures:
+    """Only temperatures the device can hold reach a schedule."""
+
+    @pytest.mark.parametrize("temp", [45, 54, 65, 116, 120, "65"])
+    def test_valid(self, temp: object) -> None:
+        nights = _parse_nights([{**NIGHT, "temperature": temp}])
+        assert nights[0].temps == [(time(22, 0), int(temp))]  # type: ignore[call-overload]
+
+    # 0 is the device's "off", 254 its warm-wake marker and 255 "unused".
+    @pytest.mark.parametrize(
+        "temp", [0, 18, 44, 46, 53, 117, 119, 121, 254, 255, 300, -5, "warm", [65]]
+    )
+    def test_invalid(self, temp: object) -> None:
+        with pytest.raises(HomeAssistantError, match="invalid_temperature"):
+            _parse_nights([{**NIGHT, "temperature": temp}])
+
+    def test_invalid_in_temps_list(self) -> None:
+        night = {
+            "days": [1],
+            "bedtime": "22:00",
+            "off_time": "06:00",
+            "temps": [
+                {"time": "22:00", "temperature": 65},
+                {"time": "02:00", "temperature": 0},
+            ],
+        }
+        with pytest.raises(HomeAssistantError, match="invalid_temperature"):
+            _parse_nights([night])
+
+    def test_invalid_warm_wake_temperature(self) -> None:
+        night = {**NIGHT, "warm_wake": {"temperature": 254, "duration": 30}}
+        with pytest.raises(HomeAssistantError, match="invalid_temperature"):
+            _parse_nights([night])
+
+
+class TestMalformedNights:
+    """Malformed night definitions raise a translated error, not a raw one."""
+
+    @pytest.mark.parametrize(
+        "warm_wake",
+        [
+            {"temperature": 116},
+            {"duration": 30},
+            {"temperature": 116, "duration": 0},
+            {"temperature": 116, "duration": "long"},
+            "116 for 30",
+        ],
+    )
+    def test_invalid_warm_wake(self, warm_wake: object) -> None:
+        with pytest.raises(HomeAssistantError, match="invalid_warm_wake"):
+            _parse_nights([{**NIGHT, "warm_wake": warm_wake}])
+
+    @pytest.mark.parametrize(
+        "temps",
+        [
+            [{"time": "22:00"}],
+            [{"temperature": 65}],
+            ["22:00 65"],
+            {"time": "22:00", "temperature": 65},
+            [],
+        ],
+    )
+    def test_invalid_temps(self, temps: object) -> None:
+        night = {"days": [1], "bedtime": "22:00", "off_time": "06:00", "temps": temps}
+        with pytest.raises(HomeAssistantError, match="invalid_temps_entry"):
+            _parse_nights([night])
+
+    @pytest.mark.parametrize("day", ["tuesday", None, 7, -1])
+    def test_invalid_day(self, day: object) -> None:
+        with pytest.raises(HomeAssistantError, match="invalid_day"):
+            _parse_nights([{**NIGHT, "days": [day]}])
+
+    def test_day_given_as_text_number(self) -> None:
+        assert _parse_nights([{**NIGHT, "days": ["1"]}])[0].day == 1
+
+    def test_unquoted_yaml_time(self) -> None:
+        """Unquoted 22:00 in YAML arrives as the integer 1320."""
+        with pytest.raises(HomeAssistantError, match="invalid_time_format"):
+            _parse_time(1320)
+
+
+OTHER_ADDRESS = "AA:BB:CC:DD:EE:02"
+
+
+def _make_coordinator(name: str) -> MagicMock:
+    coordinator = MagicMock()
+    coordinator.device_name = name
+    coordinator.async_save_schedule = AsyncMock()
+    coordinator.async_delete_saved_schedule = AsyncMock()
+    coordinator.async_load_saved_schedule = AsyncMock()
+    coordinator.async_write_sleep_schedule = AsyncMock()
+    coordinator.client.sleep_schedule = None
+    return coordinator
+
+
+def _add_ooler(
+    hass: HomeAssistant,
+    address: str,
+    name: str,
+    *,
+    area_id: str | None = None,
+    state: ConfigEntryState = ConfigEntryState.LOADED,
+) -> tuple[MagicMock, str, str]:
+    """Add an Ooler entry; return its coordinator, device id and entity id."""
+    # Home Assistant adds and drops ConfigEntry arguments between versions, and
+    # these tests run on two of them.
+    arguments = {
+        "version": 1,
+        "minor_version": 1,
+        "domain": DOMAIN,
+        "title": name,
+        "data": {CONF_MODEL: name},
+        "source": "bluetooth",
+        "unique_id": address,
+        "discovery_keys": {},
+        "options": {},
+        "subentries_data": (),
+    }
+    accepted = inspect.signature(ConfigEntry.__init__).parameters
+    entry = ConfigEntry(**{k: v for k, v in arguments.items() if k in accepted})
+    hass.config_entries._entries[entry.entry_id] = entry
+    coordinator = _make_coordinator(name)
+    entry.runtime_data = coordinator
+    entry._async_set_state(hass, state, None)
+    device = dr.async_get(hass).async_get_or_create(
+        config_entry_id=entry.entry_id,
+        connections={(dr.CONNECTION_BLUETOOTH, address)},
+    )
+    if area_id is not None:
+        dr.async_get(hass).async_update_device(device.id, area_id=area_id)
+    entity = er.async_get(hass).async_get_or_create(
+        "climate",
+        DOMAIN,
+        f"ooler_{address}_thermostat",
+        config_entry=entry,
+        device_id=device.id,
+    )
+    return coordinator, device.id, entity.entity_id
+
+
+class TestTargets:
+    """Service calls reach every Ooler they target."""
+
+    async def test_two_devices(self, hass: HomeAssistant) -> None:
+        left, left_device, _ = _add_ooler(hass, OOLER_ADDRESS, "Left")
+        right, right_device, _ = _add_ooler(hass, OTHER_ADDRESS, "Right")
+        async_register_services(hass)
+
+        await hass.services.async_call(
+            DOMAIN,
+            "load_schedule",
+            {"name": "weekday"},
+            target={"device_id": [left_device, right_device]},
+            blocking=True,
+        )
+
+        left.async_load_saved_schedule.assert_called_once_with("weekday")
+        right.async_load_saved_schedule.assert_called_once_with("weekday")
+
+    async def test_area(self, hass: HomeAssistant) -> None:
+        area = ar.async_get(hass).async_create("Bedroom")
+        left, _, _ = _add_ooler(hass, OOLER_ADDRESS, "Left", area_id=area.id)
+        right, _, _ = _add_ooler(hass, OTHER_ADDRESS, "Right", area_id=area.id)
+        async_register_services(hass)
+
+        await hass.services.async_call(
+            DOMAIN,
+            "set_schedule",
+            {"nights": [NIGHT]},
+            target={"area_id": area.id},
+            blocking=True,
+        )
+
+        left.async_write_sleep_schedule.assert_called_once()
+        right.async_write_sleep_schedule.assert_called_once()
+
+    async def test_entity(self, hass: HomeAssistant) -> None:
+        left, _, _ = _add_ooler(hass, OOLER_ADDRESS, "Left")
+        right, _, right_entity = _add_ooler(hass, OTHER_ADDRESS, "Right")
+        async_register_services(hass)
+
+        await hass.services.async_call(
+            DOMAIN,
+            "save_schedule",
+            {"name": "weekday"},
+            target={"entity_id": right_entity},
+            blocking=True,
+        )
+
+        left.async_save_schedule.assert_not_called()
+        right.async_save_schedule.assert_called_once_with("weekday")
+
+    async def test_no_target(self, hass: HomeAssistant) -> None:
+        _add_ooler(hass, OOLER_ADDRESS, "Left")
+        async_register_services(hass)
+
+        with pytest.raises(HomeAssistantError, match="device_not_found"):
+            await hass.services.async_call(
+                DOMAIN, "delete_schedule", {"name": "weekday"}, blocking=True
+            )
+
+    async def test_entry_not_loaded(self, hass: HomeAssistant) -> None:
+        _, device_id, _ = _add_ooler(
+            hass, OOLER_ADDRESS, "Left", state=ConfigEntryState.NOT_LOADED
+        )
+        async_register_services(hass)
+
+        with pytest.raises(HomeAssistantError, match="device_not_found"):
+            await hass.services.async_call(
+                DOMAIN,
+                "delete_schedule",
+                {"name": "weekday"},
+                target={"device_id": device_id},
+                blocking=True,
+            )
+
+    @pytest.mark.parametrize(
+        "error",
+        [
+            HomeAssistantError("no saved schedule"),
+            BleakError("write failed"),
+            TimeoutError(),
+        ],
+    )
+    async def test_one_of_two_fails(
+        self, hass: HomeAssistant, error: Exception
+    ) -> None:
+        """The other Ooler is still written, and the failure is named."""
+        left, left_device, _ = _add_ooler(hass, OOLER_ADDRESS, "Left")
+        right, right_device, _ = _add_ooler(hass, OTHER_ADDRESS, "Right")
+        left.async_load_saved_schedule.side_effect = error
+        async_register_services(hass)
+
+        with pytest.raises(HomeAssistantError) as exc_info:
+            await hass.services.async_call(
+                DOMAIN,
+                "load_schedule",
+                {"name": "weekday"},
+                target={"device_id": [left_device, right_device]},
+                blocking=True,
+            )
+
+        assert exc_info.value.translation_key == "some_targets_failed"
+        placeholders = exc_info.value.translation_placeholders
+        assert placeholders is not None
+        assert placeholders["errors"].startswith("Left: ")
+        assert "Right" not in placeholders["errors"]
+        right.async_load_saved_schedule.assert_called_once_with("weekday")
+
+    async def test_single_target_error_is_unchanged(self, hass: HomeAssistant) -> None:
+        left, left_device, _ = _add_ooler(hass, OOLER_ADDRESS, "Left")
+        error = HomeAssistantError("no saved schedule")
+        left.async_load_saved_schedule.side_effect = error
+        async_register_services(hass)
+
+        with pytest.raises(HomeAssistantError) as exc_info:
+            await hass.services.async_call(
+                DOMAIN,
+                "load_schedule",
+                {"name": "weekday"},
+                target={"device_id": left_device},
+                blocking=True,
+            )
+
+        assert exc_info.value is error
+
+    async def test_get_schedule_needs_one_target(self, hass: HomeAssistant) -> None:
+        _, left_device, _ = _add_ooler(hass, OOLER_ADDRESS, "Left")
+        _, right_device, _ = _add_ooler(hass, OTHER_ADDRESS, "Right")
+        async_register_services(hass)
+
+        with pytest.raises(ServiceValidationError, match="single_target_required"):
+            await hass.services.async_call(
+                DOMAIN,
+                "get_schedule",
+                {},
+                target={"device_id": [left_device, right_device]},
+                blocking=True,
+                return_response=True,
+            )
+
+        response = await hass.services.async_call(
+            DOMAIN,
+            "get_schedule",
+            {},
+            target={"device_id": left_device},
+            blocking=True,
+            return_response=True,
+        )
+        assert response == {"nights": []}
+
+    async def test_name_is_required(self, hass: HomeAssistant) -> None:
+        left, left_device, _ = _add_ooler(hass, OOLER_ADDRESS, "Left")
+        async_register_services(hass)
+
+        with pytest.raises(vol.Invalid):
+            await hass.services.async_call(
+                DOMAIN,
+                "save_schedule",
+                {},
+                target={"device_id": left_device},
+                blocking=True,
+            )
+
+        left.async_save_schedule.assert_not_called()

@@ -99,6 +99,27 @@
     },
     "set_deep_clean_while_off": {
       "message": "Turn the Ooler on before cancelling a deep clean — it ignores changes while it is powered off, and no clean can be running on a unit that is off."
+    },
+    "device_not_seen": {
+      "message": "Ooler {address} has not been seen by a Bluetooth adapter yet. Check that it is powered on and in range."
+    },
+    "connection_disabled": {
+      "message": "The Bluetooth Connection switch for this Ooler is off. Turn it on first."
+    },
+    "some_targets_failed": {
+      "message": "Failed for some of the targeted Oolers — {errors}"
+    },
+    "single_target_required": {
+      "message": "Target exactly one Ooler for this action; its response describes one device."
+    },
+    "invalid_temperature": {
+      "message": "Invalid temperature {value}. Use 54-116, or 45 for LO or 120 for HI, in Fahrenheit."
+    },
+    "invalid_warm_wake": {
+      "message": "\"warm_wake\" must have a \"temperature\" and a \"duration\" of at least 1 minute"
+    },
+    "invalid_temps_entry": {
+      "message": "\"temps\" must be a list of entries that each have a \"time\" and a \"temperature\""
     }
   },
   "issues": {
@@ -114,7 +135,7 @@
     },
     "get_schedule": {
       "name": "Get schedule",
-      "description": "Return the current device schedule in set_schedule format."
+      "description": "Return one Ooler's current schedule in set_schedule format."
     },
     "save_schedule": {
       "name": "Save schedule",
@@ -152,7 +173,7 @@
       "fields": {
         "nights": {
           "name": "Nights",
-          "description": "List of night definitions with days, bedtime, off_time, temperature/temps, and optional warm_wake."
+          "description": "List of night definitions with days, bedtime, off_time, temperature/temps, and optional warm_wake. Temperatures are in Fahrenheit: 54-116, or 45 for LO or 120 for HI."
         }
       }
     }
